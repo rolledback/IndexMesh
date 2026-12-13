@@ -1,0 +1,13 @@
+services:
+  indexmesh:
+    build: .
+    volumes:
+      - indexmesh-config:/config
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9697:9697"
+      - "51820:51820/udp"
+
+volumes:
+  indexmesh-config:
+    external: true

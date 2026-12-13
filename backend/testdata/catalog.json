@@ -1,0 +1,8 @@
+[
+  {"ID":"aurora", "Title":"Aurora.S01E02.1080p-GROUP", "Date":"2026-03-10", "Size":104857601, "Category":5040, "TVDB":7111, "Season":1, "Episode":2},
+  {"ID":"alternate", "Title":"Aurora.S01E02.1080p-GROUP", "Date":"2026-03-10", "Size":104857602, "Category":5040, "TVDB":7111, "Season":1, "Episode":2},
+  {"ID":"smaller", "Title":"Aurora.S01E02.720p-GROUP", "Date":"2026-03-10", "Size":52428801, "Category":5040, "TVDB":7111, "Season":1, "Episode":2},
+  {"ID":"harbor", "Title":"Harbor & Tide.2025.2160p", "Date":"2026-03-11", "Size":4294967296, "Category":2045, "IMDB":"0123456", "TMDB":8123, "Year":2025},
+  {"ID":"ember", "Title":"Ember.S03E04", "Date":"2026-03-08", "Size":37749218, "Category":5030, "TVDB":9123, "Season":3, "Episode":4},
+  {"ID":"private", "Title":"Unshared.2025", "Date":"2026-03-12", "Size":123451, "Category":2040, "IMDB":"0777111", "Year":2025}
+]

@@ -1,0 +1,10 @@
+/config/
+/config-second/
+/coverage/
+/backend/config/
+/backend/indexmesh
+settings.json
+secrets.json
+.initialized
+.save-*
+*.coverprofile

@@ -1,0 +1,141 @@
+import { expect, test } from 'vitest';
+import { expectError, expectFile, expectPage, expectPrivate, expectStatus } from '../../helpers/assertions';
+import { raw } from '../../helpers/http';
+import { indexer } from '../../helpers/indexer';
+import { meshEntry, prowlarr } from '../../helpers/prowlarr';
+import { instance } from '../../helpers/server';
+import { observe, tunnelClient, viaID } from '../../helpers/wireguard';
+
+test('peer listener authenticates the tunnel, isolates administration, and preserves Via on searches and downloads', async () => {
+  const a = await instance();
+  const b = await instance();
+  const c = await instance();
+  const idx = await indexer('aurora');
+  const p = await prowlarr(idx.entry(7, 'shared'));
+  const pb = await prowlarr(await meshEntry(b, 10));
+  await c.connect(p);
+  await b.connect(pb);
+  const probe = await tunnelClient(b, '172.30.0.11');
+  const { toOwner: toC, fromCaller: fromB, seen } = await observe(b, c);
+  await c.share({ ...fromB, indexers: [7] });
+  const fromA = { ...a.peer('A'), forward: [toC.publicKey] };
+  await b.share(fromA, probe.peer, toC);
+  await a.share(b.peer('B'));
+
+  for (const path of [
+    '/',
+    '/admin/settings',
+    '/admin/key/reveal',
+    '/styles.css',
+    '/health',
+    '/indexmesh/api?t=caps',
+  ]) {
+    expectStatus(await probe.get(path), 404);
+  }
+  expectStatus(await probe.get('/api?t=caps'), 200, '<caps>');
+  const spoof = { 'X-Peer-Key': fromA.publicKey, 'X-Api-Key': await b.key() };
+  expectError(await probe.get('/api?t=search', spoof), 403, 102);
+  expectError(await probe.get('/api?t=search&indexerid=7'), 400, 201);
+  expectError(await probe.get('/api?t=search', { Via: 'malformed' }), 400, 201);
+  idx.expectCalls('search', 0);
+
+  const idA = viaID(fromA);
+  const idB = viaID(b.peer('B'));
+  const [local] = expectPage(await a.query('t=search&q=Aurora'), ['aurora']);
+  expectFile(await raw(local.link), 'aurora');
+  const access = { ...probe.peer, forward: [toC.publicKey] };
+  await b.share(fromA, access, toC);
+  const headers = { Via: ['1.0 relay', `1.1 ${viaID(probe.peer)}`], 'X-Api-Key': 'not-for-forwarding' };
+  const reply = await probe.get('/api?t=search&q=Aurora&apikey=not-for-forwarding', headers);
+  const [item] = expectPage(reply, ['aurora']);
+  expect(item.link.startsWith(`${probe.base}/api?t=get&id=`)).toBe(true);
+  expectPrivate(
+    reply.body,
+    idx.key,
+    idx.url,
+    p.key,
+    p.url,
+    pb.key,
+    toC.tunnelAddress,
+    await b.key(),
+    await c.key(),
+  );
+  const path = item.link.slice(probe.base.length);
+  expectFile(await probe.get(path, headers), 'aurora');
+  const other = await tunnelClient(b, '172.30.0.12');
+  await b.share(fromA, access, toC, { ...other.peer, forward: access.forward });
+  expectError(await other.get(path, headers), 403, 102);
+
+  for (const op of ['search', 'get']) {
+    const calls = seen.calls(op);
+    expect(calls.length, op).toBe(2);
+    expect(calls.map((c) => c.headers.via)).toEqual([
+      `1.1 ${idA}, 1.1 ${idB}`,
+      `${headers.Via.join(', ')}, 1.1 ${idB}`,
+    ]);
+    for (const call of calls) {
+      expect(call.headers['x-api-key']).toBeUndefined();
+      expect(call.params.has('apikey')).toBe(false);
+      expectPrivate(
+        JSON.stringify(call.headers) + call.params,
+        p.key,
+        pb.key,
+        idx.key,
+        await a.key(),
+        await b.key(),
+        'not-for-forwarding',
+      );
+    }
+  }
+  const downstreamID = seen.calls('get')[1].params.get('id');
+  expect(downstreamID).toBeTruthy();
+  expect(item.link.includes(downstreamID!)).toBe(false);
+  const hops = Array.from({ length: 16 }, (_, i) => `1.1 relay${i}`);
+  expectStatus(await probe.get('/api?t=caps', { Via: hops.slice(0, 15) }), 200, '<caps>');
+  for (const Via of [hops, `1.1 ${idB.toUpperCase()}`, `1.1 ${viaID(toC)}`, `1.1 ${viaID(c.peer('C'))}`]) {
+    expectError(await probe.get('/api?t=search', { Via }), 508, 900);
+    expectError(await probe.get(path, { Via }), 508, 900);
+  }
+  // Only C's own loop makes it across the relay. B rejects the other chains before sending.
+  expect(seen.calls('search').length).toBe(3);
+  expect(seen.calls('get').length).toBe(3);
+  p.expectIDs('search', 7, 7);
+  p.expectIDs('download', 7, 7);
+  idx.expectCalls('search', 2);
+  idx.expectCalls('get', 2);
+  pb.expectIDs('search');
+});
+
+test.each(['different destination', 'missing reference'])(
+  'rejects an incompatible peer link and recovers: %s',
+  async (problem) => {
+    const a = await instance();
+    const owner = await instance();
+    const idx = await indexer('aurora');
+    const p = await prowlarr(idx.entry(7, 'shared'));
+    await owner.connect(p);
+    const relay = await observe(a, owner);
+    await owner.share({ ...relay.fromCaller, indexers: [7] });
+    await a.share(relay.toOwner);
+    const { tunnelAddress, appPort } = relay.toOwner;
+    relay.replaceNextLink(
+      problem === 'different destination'
+        ? `${idx.url}/api?t=get&id=aurora`
+        : `http://${tunnelAddress}:${appPort}/api?t=get&id=`,
+    );
+    const denied = await a.query('t=search');
+    expectError(denied, 502, 900);
+    expectPrivate(denied.body, 'Aurora');
+    expect(relay.pending).toBe(false);
+    expect(relay.seen.calls('get').length).toBe(0);
+    p.expectIDs('download');
+    idx.expectCalls('get', 0);
+
+    const [hit] = expectPage(await a.query('t=search'), ['aurora']);
+    expectFile(await raw(hit.link), 'aurora');
+    p.expectIDs('search', 7, 7);
+    p.expectIDs('download', 7);
+    idx.expectCalls('search', 2);
+    idx.expectCalls('get', 1);
+  },
+);

@@ -1,0 +1,48 @@
+name: Server
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install and check the TypeScript server suite
+        working-directory: e2e
+        run: |
+          npm ci
+          npm run typecheck
+          npm run format:check
+      - name: Check Go formatting and vet
+        run: |
+          files=$(gofmt -l backend)
+          if [ -n "$files" ]; then printf 'Run gofmt on:\n%s\n' "$files"; exit 1; fi
+          go -C backend vet ./... ./testdata/bridge
+      - name: Run server end-to-end tests
+        run: make test
+      - name: Build IndexMesh image
+        run: docker compose build indexmesh
+      - name: Summarize backend coverage
+        if: always() && hashFiles('coverage/summary.md') != ''
+        run: cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: backend-end-to-end-coverage
+          path: coverage/
+          if-no-files-found: ignore
