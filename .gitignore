@@ -1,6 +1,8 @@
 /config/
 /config-second/
 /coverage/
+/frontend/dist/
+/frontend/node_modules/
 /backend/config/
 /backend/indexmesh
 settings.json

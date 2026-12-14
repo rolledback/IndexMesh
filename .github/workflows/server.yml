@@ -21,8 +21,10 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: e2e/package-lock.json
-      - name: Install and check the TypeScript server suite
+          cache-dependency-path: |
+            e2e/package-lock.json
+            frontend/package-lock.json
+      - name: Install and check the TypeScript test suites
         working-directory: e2e
         run: |
           npm ci
@@ -35,6 +37,10 @@ jobs:
           go -C backend vet ./... ./testdata/bridge
       - name: Run server end-to-end tests
         run: make test
+      - name: Run Settings browser tests
+        run: |
+          npm --prefix e2e exec -- playwright install --with-deps --only-shell chromium
+          make test-browser
       - name: Build IndexMesh image
         run: docker compose build indexmesh
       - name: Summarize backend coverage

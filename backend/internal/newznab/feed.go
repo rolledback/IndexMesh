@@ -108,16 +108,29 @@ func (i item) release(attrs []Attribute) (Release, bool) {
 	return r, err == nil && r.Size >= 0
 }
 
-func ReadFeed(body io.Reader) ([]Release, *Failure) {
-	const max = 8 << 20
+func readXML(body io.Reader, max int64, dest any) bool {
 	b, err := io.ReadAll(io.LimitReader(body, max+1))
-	if err != nil || len(b) > max {
-		return nil, Upstream
+	if err != nil || int64(len(b)) > max {
+		return false
 	}
-	var feed incoming
 	d := xml.NewDecoder(bytes.NewReader(b))
-	if d.Decode(&feed) != nil || len(bytes.TrimSpace(b[d.InputOffset():])) != 0 || feed.Error != nil ||
-		feed.Channel == nil || feed.Channel.Error != nil {
+	return d.Decode(dest) == nil && len(bytes.TrimSpace(b[d.InputOffset():])) == 0
+}
+
+func ValidCapabilities(body io.Reader) bool {
+	var caps struct {
+		XMLName xml.Name `xml:"caps"`
+		Server  struct {
+			Version string `xml:"version,attr"`
+		} `xml:"server"`
+		Error *struct{} `xml:"error"`
+	}
+	return readXML(body, 64<<10, &caps) && caps.Error == nil && strings.TrimSpace(caps.Server.Version) != ""
+}
+
+func ReadFeed(body io.Reader) ([]Release, *Failure) {
+	var feed incoming
+	if !readXML(body, 8<<20, &feed) || feed.Error != nil || feed.Channel == nil || feed.Channel.Error != nil {
 		return nil, Upstream
 	}
 	ch := feed.Channel

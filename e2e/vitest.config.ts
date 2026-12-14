@@ -1,12 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   test: {
-    include: ['src/api/security/*.test.ts', 'src/api/user-flows/*.test.ts'],
+    include: [`src/${mode === 'browser' || mode === 'gameplay' ? mode : 'api'}/**/*.test.ts`],
     globalSetup: './src/helpers/setup.ts',
     fileParallelism: false,
     testTimeout: 45_000,
     hookTimeout: 60_000,
     allowOnly: false,
   },
-});
+}));

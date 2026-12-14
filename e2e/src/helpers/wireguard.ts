@@ -64,6 +64,10 @@ export async function tunnelClient(target: Instance, ip: string) {
   };
 }
 
+export function tunnelServer(caller: Instance, local: string, ip: string, port: number) {
+  return bridge(caller.peer('caller'), ip, port, new URL(local).port, true);
+}
+
 // Two separate real tunnel legs; observe HTTP in between without generating search results.
 export async function observe(caller: Instance, owner: Instance) {
   const seen = new History();
@@ -89,7 +93,7 @@ export async function observe(caller: Instance, owner: Instance) {
     res.writeHead(reply.status, headers).end(body);
   });
   const { tunnelAddress, appPort } = owner.peer('owner');
-  const toOwner = await bridge(caller.peer('caller'), tunnelAddress, appPort, new URL(relay).port, true);
+  const toOwner = await tunnelServer(caller, relay, tunnelAddress, appPort);
   return {
     seen,
     toOwner,

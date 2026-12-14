@@ -8,31 +8,45 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"indexmesh/internal/config"
+	"indexmesh/internal/mesh"
 	"indexmesh/internal/prowlarr"
 )
 
 type Admin struct {
 	Store       *config.Store
+	Mesh        *mesh.Service
 	Prowlarr    *prowlarr.Client
 	Configure   config.Configure
 	StaticDir   string
 	NewznabPort string
 }
 
+var scripts = "dist"
+
 func (a Admin) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok\n")
 	})
-	for path, file := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"} {
+	for path, file := range map[string]string{
+		"/{$}": "index.html", "/app.js": "app.js", "/styles.css": "styles.css",
+		"/portal.js": scripts + "/portal.js", "/game.js": scripts + "/game.js", "/icon.svg": "icon.svg",
+	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFile(w, r, filepath.Join(a.StaticDir, file))
 		})
 	}
+	mux.HandleFunc("GET /admin/desktop", func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(w, 200, map[string]bool{"opened": a.Store.Get().SettingsOpened})
+	})
+	mux.HandleFunc("POST /admin/desktop", a.setOpened(true))
+	mux.HandleFunc("POST /admin/desktop/reset", a.setOpened(false))
 	mux.HandleFunc("GET /admin/settings", a.settings)
 	mux.HandleFunc("PUT /admin/peers", a.peers)
+	mux.HandleFunc("POST /admin/peers/test", a.testPeer)
 	mux.HandleFunc("PUT /admin/prowlarr", a.prowlarr)
 	mux.HandleFunc("POST /admin/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if err := a.Prowlarr.Refresh(r.Context()); err != nil {
@@ -73,6 +87,16 @@ func (a Admin) Handler() http.Handler {
 	})
 }
 
+func (a Admin) setOpened(opened bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := a.Store.SetSettingsOpened(opened); err != nil {
+			adminError(w, err)
+			return
+		}
+		jsonResponse(w, 200, map[string]bool{"opened": opened})
+	}
+}
+
 func jsonResponse(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -86,7 +110,12 @@ func adminError(w http.ResponseWriter, err error) {
 		status = http.StatusInternalServerError
 	case errors.Is(err, config.ErrConflict):
 		status = http.StatusConflict
-	case errors.Is(err, prowlarr.ErrDiscovery), errors.Is(err, prowlarr.ErrCredentials):
+	case errors.Is(err, mesh.ErrPeerTimeout):
+		status = http.StatusGatewayTimeout
+	case errors.Is(err, mesh.ErrPeerDenied):
+		status = http.StatusForbidden
+	case errors.Is(err, prowlarr.ErrDiscovery), errors.Is(err, prowlarr.ErrCredentials),
+		errors.Is(err, mesh.ErrPeerConnection), errors.Is(err, mesh.ErrPeerCapabilities):
 		status = http.StatusBadGateway
 	}
 	jsonResponse(w, status, map[string]string{"error": err.Error()})
@@ -128,6 +157,22 @@ func (a Admin) peers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.settings(w, r)
+}
+
+func (a Admin) testPeer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		adminError(w, err)
+		return
+	}
+	start := time.Now()
+	if err := a.Mesh.TestPeer(r.Context(), in.PublicKey); err != nil {
+		adminError(w, err)
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]int64{"latencyMs": time.Since(start).Milliseconds()})
 }
 
 func (a Admin) prowlarr(w http.ResponseWriter, r *http.Request) {

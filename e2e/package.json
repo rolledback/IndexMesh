@@ -7,12 +7,15 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:browser": "vitest run --mode browser src/browser",
+    "test:gameplay": "vitest run --mode gameplay src/gameplay",
     "typecheck": "tsc --noEmit",
-    "format:check": "prettier --check src/api src/helpers vitest.config.ts tsconfig.json package.json .prettierrc.json README.md"
+    "format:check": "prettier --check src vitest.config.ts tsconfig.json package.json .prettierrc.json README.md"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "@xmldom/xmldom": "0.9.12",
+    "playwright": "1.66.0",
     "prettier": "3.10.2",
     "typescript": "6.0.3",
     "vitest": "5.1.2"

@@ -55,11 +55,12 @@ type Secrets struct {
 
 type State struct {
 	Settings
-	Pins      map[int]string `json:"sourcePins"`
-	Secrets   `json:"-"`
-	PublicKey string    `json:"-"`
-	Revision  string    `json:"-"`
-	Indexers  []Indexer `json:"-"`
+	Pins           map[int]string `json:"sourcePins"`
+	SettingsOpened bool           `json:"settingsOpened,omitempty"`
+	Secrets        `json:"-"`
+	PublicKey      string    `json:"-"`
+	Revision       string    `json:"-"`
+	Indexers       []Indexer `json:"-"`
 }
 
 func fresh() State {

@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { expectPrivate, expectStatus } from '../../helpers/assertions';
 import { saved } from '../../helpers/api-client';
-import { raw } from '../../helpers/http';
+import { listen, raw } from '../../helpers/http';
 import { instance, udpPort } from '../../helpers/server';
+import { tunnelServer } from '../../helpers/wireguard';
 
 test('two running installations serve the settings site and assets across a restart', async () => {
   const a = await instance();
@@ -27,6 +28,87 @@ test('two running installations serve the settings site and assets across a rest
     expectStatus(await raw(s.admin + '/app.js'), 200, 'fetch(');
     expectStatus(await raw(s.admin + '/styles.css'), 200, 'body');
   }
+});
+
+test('opening Settings is installation-local, durable and independent of the active form revision', async () => {
+  const a = await instance();
+  const b = await instance();
+  const before = await a.settings();
+  const opened = async (server: typeof a) => {
+    const reply = await server.adminCall('GET', 'desktop');
+    expectStatus(reply, 200);
+    return JSON.parse(reply.body.toString()).opened;
+  };
+  expect(await opened(a)).toBe(false);
+  expectStatus(
+    await raw(a.admin + '/admin/desktop', {
+      method: 'POST',
+      headers: { Origin: 'https://other.example', 'Content-Type': 'application/json' },
+    }),
+    403,
+  );
+  expect(await opened(a)).toBe(false);
+  expectStatus(await a.adminCall('POST', 'desktop'), 200);
+  expectStatus(await a.adminCall('POST', 'desktop'), 200);
+  expect(await a.settings()).toEqual(before);
+  await a.share();
+  await a.restart();
+  expect(await opened(a)).toBe(true);
+  expect(await opened(b)).toBe(false);
+  const active = await a.settings();
+  expectStatus(
+    await raw(a.admin + '/admin/desktop/reset', {
+      method: 'POST',
+      headers: { Origin: 'https://other.example', 'Content-Type': 'application/json' },
+    }),
+    403,
+  );
+  expect(await opened(a)).toBe(true);
+  expectStatus(await a.adminCall('POST', 'desktop/reset'), 200);
+  expect(await a.settings()).toEqual(active);
+  await a.restart();
+  expect(await opened(a)).toBe(false);
+  expect((await a.settings()).reachable).toBe(true);
+  expectStatus(await a.adminCall('POST', 'dev/reset'), 404);
+  expectStatus(await raw(a.local + '/admin/desktop'), 404);
+});
+
+test('Test connection checks only the selected peer for capabilities without search grants', async () => {
+  const caller = await instance('-timeout=2s');
+  const owner = await instance();
+  const peer = owner.peer('Enabled without grants');
+  const remote = await owner.share(caller.peer('Caller'));
+  const requests: { method?: string; path?: string; hasKey: boolean }[] = [];
+  let status = 403;
+  const endpoint = await listen(async (req, res) => {
+    requests.push({ method: req.method, path: req.url, hasKey: 'x-api-key' in req.headers });
+    res.writeHead(status, { 'Content-Type': 'application/xml' });
+    res.end('<error code="102" description="private-provider-error"/>');
+  });
+  const other = await tunnelServer(caller, endpoint, '172.30.0.12', 9698);
+  const before = await caller.share(other, peer);
+  const check = (publicKey: string) => caller.adminCall('POST', 'peers/test', { publicKey });
+  const reply = await check(peer.publicKey);
+  expectStatus(reply, 200);
+  const { latencyMs } = JSON.parse(reply.body.toString());
+  expect(Number.isSafeInteger(latencyMs)).toBe(true);
+  expect(latencyMs).toBeGreaterThanOrEqual(0);
+  expect(requests).toEqual([]);
+
+  expectStatus(await check(other.publicKey), 403, 'access denied');
+  status = 200;
+  const invalid = await check(other.publicKey);
+  expectStatus(invalid, 502, 'invalid capabilities');
+  expectPrivate(invalid.body, 'private-provider-error');
+  expect(await caller.settings()).toEqual(before);
+  expect(await owner.settings()).toEqual(remote);
+
+  expectStatus(await caller.adminCall('POST', 'peers/test', other), 400);
+  await caller.share({ ...other, enabled: false });
+  expectStatus(await check(other.publicKey), 400, 'enabled peer');
+  expectStatus(await check(peer.publicKey), 400, 'saved');
+  const caps = { method: 'GET', path: '/api?t=caps', hasKey: false };
+  expect(requests).toEqual([caps, caps]);
 });
 
 test('identity, private file permissions and independent keys survive edits, rotation and restarts', async () => {

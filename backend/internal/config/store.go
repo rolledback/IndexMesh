@@ -149,6 +149,22 @@ func (s *Store) Get() State {
 	return s.state
 }
 
+// Opening the desktop program must not invalidate the form's settings revision.
+func (s *Store) SetSettingsOpened(opened bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.state
+	if next.SettingsOpened == opened {
+		return nil
+	}
+	next.SettingsOpened = opened
+	if err := s.replace("settings.json", next); err != nil {
+		return err
+	}
+	s.state = next
+	return nil
+}
+
 func (s *Store) save(next State) error {
 	changedKey := next.Secrets != s.state.Secrets
 	if changedKey {

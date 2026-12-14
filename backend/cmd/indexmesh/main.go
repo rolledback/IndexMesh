@@ -85,7 +85,7 @@ func run() error {
 	}, *timeout)
 	api := handlers.API{Store: store, Mesh: mesh.New(store, prowl, peers, *timeout, *lifetime)}
 	settings := handlers.Admin{
-		Store: store, Prowlarr: prowl, Configure: tunnel.Configure, StaticDir: *staticDir, NewznabPort: port,
+		Store: store, Mesh: api.Mesh, Prowlarr: prowl, Configure: tunnel.Configure, StaticDir: *staticDir, NewznabPort: port,
 	}
 	log.Printf("settings: http://%s; Newznab: http://%s/indexmesh/api; WireGuard: UDP %d", website.Addr(), local.Addr(), cfg.WireGuardPort)
 	return serve(ctx, map[net.Listener]http.Handler{

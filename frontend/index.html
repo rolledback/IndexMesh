@@ -1,98 +1,214 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>IndexMesh settings</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script defer src="/app.js"></script>
-</head>
-<body>
-  <main>
-    <header>
-      <svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3">
-        <path d="M8 13 29 7 32 29 11 34ZM8 13 32 29M29 7 11 34"/>
-        <g fill="currentColor"><circle cx="8" cy="13" r="4"/><circle cx="29" cy="7" r="4"/><circle cx="32" cy="29" r="4"/><circle cx="11" cy="34" r="4"/></g>
-      </svg>
-      <h1>IndexMesh</h1>
-      <span>Local settings</span>
-    </header>
-    <p id="status" role="status">Loading settings...</p>
-    <div id="settings" hidden>
-      <div class="columns">
-        <section>
-          <h2>This instance</h2>
-          <p>Give these details to trusted peers. If reachable, also give them your external host or domain.</p>
-          <label>WireGuard public key<input id="public-key" class="mono" readonly></label>
-          <dl>
-            <dt>WireGuard port</dt><dd id="udp"></dd>
-            <dt>Tunnel address</dt><dd id="tunnel"></dd>
-            <dt>Peer endpoint</dt><dd id="endpoint"></dd>
-          </dl>
-          <label class="check"><input type="checkbox" id="reachable"> My WireGuard port is reachable</label>
-          <p>Changes apply immediately. At least one side of each pair must be reachable.</p>
-        </section>
-        <section>
-          <h2>Generic Newznab</h2>
-          <p>Add one entry in Prowlarr for all remote results. Keep this key private.</p>
-          <label>Base URL<input id="base" class="mono" readonly></label>
-          <label>API path<input class="mono" value="/indexmesh/api" readonly></label>
-          <p>In Docker, replace the hostname with the IndexMesh service name.</p>
-          <label>IndexMesh API key<input id="local-key" class="mono" readonly placeholder="Hidden"></label>
-          <div class="actions">
-            <button id="reveal">Reveal key</button>
-            <button id="rotate" class="danger">Regenerate</button>
-          </div>
-        </section>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>IndexMesh settings</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main id="entry">
+      <header>
+        <img alt="" src="/icon.svg" width="38" height="38" />
+        <h1>IndexMesh</h1>
+        <span>Local settings</span>
+      </header>
+      <button class="primary" id="configure" disabled>Configure Settings</button>
+      <p id="entry-status" role="status"></p>
+      <noscript>Enable JavaScript to configure IndexMesh.</noscript>
+    </main>
+    <div id="game" hidden>
+      <canvas id="view" tabindex="0" aria-label="First-person view"></canvas>
+      <div id="crosshair" aria-hidden="true"></div>
+      <div id="shutter" aria-hidden="true"></div>
+      <div id="messages">
+        <div id="help"></div>
+        <div id="notice" role="status"></div>
       </div>
-      <section>
-        <h2>Prowlarr connection</h2>
-        <p>Use this instance's own Prowlarr. Manage indexers and their credentials there.</p>
-        <form id="connection">
-          <div class="columns">
-            <label>Base URL<input id="url" type="url" required placeholder="http://127.0.0.1:9696"></label>
-            <label>Prowlarr API key <span id="key-state"></span><input id="prowlarr-key" type="password" autocomplete="new-password"></label>
-          </div>
-          <div class="actions">
-            <button class="primary">Save connection</button>
-            <button type="button" id="refresh">Test &amp; refresh indexers</button>
-          </div>
-        </form>
-        <h3>Shareable Usenet indexers</h3>
-        <div id="sources" class="list"></div>
-      </section>
-      <section>
-        <div class="row"><h2>Peers</h2><button id="add" class="primary">Add peer</button></div>
-        <p>Enabled peers receive your searches. They can only use the indexers and peers you explicitly share.</p>
-        <div id="peers"></div>
-      </section>
+      <div id="action"></div>
+      <div id="speech" hidden>
+        <strong id="speaker"></strong>
+        <button id="line" aria-label="Finish speaking"></button>
+        <div id="choices"></div>
+      </div>
+      <div id="failure" hidden>
+        <strong>Asleep at the wheel.</strong>
+        <p>Try again.</p>
+      </div>
     </div>
-  </main>
-  <dialog id="editor" aria-labelledby="peer-title">
-    <form id="peer-form">
-      <h2 id="peer-title"></h2>
-      <label>Friendly name<input name="name" required></label>
-      <label>Peer's WireGuard public key<input name="publicKey" class="mono" required autocomplete="off"></label>
-      <div class="pair">
-        <label>Tunnel address<input name="tunnelAddress" placeholder="10.0.0.2" required></label>
-        <label>Application port<input name="appPort" type="number" min="1" max="65535" required></label>
+    <main id="desktop" hidden>
+      <button id="launch">
+        <svg aria-hidden="true" width="48" height="48" viewBox="0 0 24 24" shape-rendering="crispEdges">
+          <path fill="#17182a" d="M3 3h19v15H3zM7 19h11v3H7z" />
+          <path fill="silver" stroke="white" d="M2 2h19v15H2zM7 18h9v2H7z" />
+          <path fill="#001985" d="M4 4h15v10H4z" />
+          <path stroke="white" d="M6 6.5h11M6 9h11M6 11.5h11" />
+          <path fill="#ffe15f" d="M8 5h2v3H8zM14 8h2v2h-2zM10 10h2v3h-2z" />
+          <path fill="#27842e" d="M17 15h2v1h-2z" />
+        </svg>
+        Settings
+      </button>
+      <div id="program" role="region" tabindex="-1" aria-labelledby="title" hidden>
+        <div class="titlebar">
+          <strong id="title">IndexMesh &ndash; Settings</strong>
+          <button id="minimize" aria-label="Minimize Settings">_</button>
+          <button id="maximize" aria-label="Maximize Settings">&#9633;</button>
+          <button id="close" aria-label="Close Settings">&times;</button>
+        </div>
+        <div id="window-body">
+          <p id="status" role="status"></p>
+          <div id="open-error" role="alert" hidden>
+            <span id="open-message"></span>
+            <button id="retry">Retry</button>
+          </div>
+          <div id="settings" hidden>
+            <div class="columns">
+              <section>
+                <div class="row">
+                  <h2>This instance</h2>
+                  <button id="replay" type="button">Replay adventure</button>
+                </div>
+                <p>
+                  Give these details to trusted peers. If reachable, also give them your external host or
+                  domain.
+                </p>
+                <label>
+                  WireGuard public key
+                  <input id="public-key" class="mono" readonly />
+                </label>
+                <dl>
+                  <dt>WireGuard port</dt>
+                  <dd id="udp"></dd>
+                  <dt>Tunnel address</dt>
+                  <dd id="tunnel"></dd>
+                  <dt>Peer endpoint</dt>
+                  <dd id="endpoint"></dd>
+                </dl>
+                <label class="check">
+                  <input type="checkbox" id="reachable" />
+                  My WireGuard port is reachable
+                </label>
+                <p>Changes apply immediately. At least one side of each pair must be reachable.</p>
+              </section>
+              <section>
+                <h2>Generic Newznab</h2>
+                <p>Add one entry in Prowlarr for all remote results. Keep this key private.</p>
+                <label>
+                  Base URL
+                  <input id="base" class="mono" readonly />
+                </label>
+                <label>
+                  API path
+                  <input class="mono" value="/indexmesh/api" readonly />
+                </label>
+                <p>In Docker, replace the hostname with the IndexMesh service name.</p>
+                <label>
+                  IndexMesh API key
+                  <input id="local-key" class="mono" readonly placeholder="Hidden" />
+                </label>
+                <div class="actions">
+                  <button id="reveal">Reveal key</button>
+                  <button id="rotate" class="danger">Regenerate</button>
+                </div>
+              </section>
+            </div>
+            <section>
+              <h2>Prowlarr connection</h2>
+              <p>Use this instance's own Prowlarr. Manage indexers and their credentials there.</p>
+              <form id="connection">
+                <div class="columns">
+                  <label>
+                    Base URL
+                    <input id="url" type="url" required placeholder="http://127.0.0.1:9696" />
+                  </label>
+                  <label>
+                    Prowlarr API key
+                    <span id="key-state"></span>
+                    <input id="prowlarr-key" type="password" autocomplete="new-password" />
+                  </label>
+                </div>
+                <div class="actions">
+                  <button class="primary">Save connection</button>
+                  <button type="button" id="refresh">Test &amp; refresh indexers</button>
+                </div>
+              </form>
+              <h3>Shareable Usenet indexers</h3>
+              <div id="sources" class="list"></div>
+            </section>
+            <section>
+              <div class="row">
+                <h2>Peers</h2>
+                <button id="add" class="primary">Add peer</button>
+              </div>
+              <p>
+                Enabled peers receive your searches. They can only use the indexers and peers you explicitly
+                share.
+              </p>
+              <div id="peers"></div>
+            </section>
+          </div>
+        </div>
       </div>
-      <label class="check"><input name="reachable" type="checkbox"> This peer is reachable over WireGuard</label>
-      <div class="pair" id="external">
-        <label>WireGuard host or domain<input name="host" placeholder="peer.example.org"></label>
-        <label>UDP port<input name="wireguardPort" type="number" min="1" max="65535"></label>
+      <div id="taskbar">
+        <strong>IndexMesh</strong>
+        <button id="task" hidden>Settings</button>
+        <button id="sound">Mute</button>
+        <time id="clock"></time>
       </div>
-      <h3>Allow this peer to search</h3>
-      <div id="indexers" class="list"></div>
-      <h3>Allow this peer to forward through you to</h3>
-      <div id="forward" class="list"></div>
-      <label class="check"><input name="enabled" type="checkbox"> Enable this peer</label>
-      <p id="peer-error" role="alert"></p>
-      <div class="actions">
-        <button class="primary">Save peer</button>
-        <button type="button" id="cancel">Cancel</button>
-      </div>
-    </form>
-  </dialog>
-</body>
+    </main>
+    <dialog id="editor" aria-labelledby="peer-title">
+      <form id="peer-form">
+        <fieldset id="peer-inputs">
+          <h2 id="peer-title"></h2>
+          <label>
+            Friendly name
+            <input name="name" required />
+          </label>
+          <label>
+            Peer's WireGuard public key
+            <input name="publicKey" class="mono" required autocomplete="off" />
+          </label>
+          <div class="pair">
+            <label>
+              Tunnel address
+              <input name="tunnelAddress" placeholder="10.0.0.2" required />
+            </label>
+            <label>
+              Application port
+              <input name="appPort" type="number" min="1" max="65535" required />
+            </label>
+          </div>
+          <label class="check">
+            <input name="reachable" type="checkbox" />
+            This peer is reachable over WireGuard
+          </label>
+          <div class="pair" id="external">
+            <label>
+              WireGuard host or domain
+              <input name="host" placeholder="peer.example.org" />
+            </label>
+            <label>
+              UDP port
+              <input name="wireguardPort" type="number" min="1" max="65535" />
+            </label>
+          </div>
+          <h3>Allow this peer to search</h3>
+          <div id="indexers" class="list"></div>
+          <h3>Allow this peer to forward through you to</h3>
+          <div id="forward" class="list"></div>
+          <label class="check">
+            <input name="enabled" type="checkbox" />
+            Enable this peer
+          </label>
+          <p id="peer-error" role="alert"></p>
+          <div class="actions">
+            <button class="primary">Save peer</button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+        </fieldset>
+      </form>
+    </dialog>
+  </body>
 </html>

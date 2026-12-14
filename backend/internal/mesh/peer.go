@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -13,6 +14,13 @@ import (
 )
 
 const maxHops = 16
+
+var (
+	ErrPeerTimeout      = errors.New("connection timed out")
+	ErrPeerDenied       = errors.New("access denied by peer")
+	ErrPeerConnection   = errors.New("could not connect to peer")
+	ErrPeerCapabilities = errors.New("invalid capabilities response from peer")
+)
 
 // The zero value is the local, key-authenticated Prowlarr listener.
 type Origin struct {
@@ -62,6 +70,32 @@ func Incoming(s config.State, remote string, via []string) (Origin, *newznab.Fai
 
 func endpoint(p config.Peer) string {
 	return fmt.Sprintf("http://%s:%d%s", p.TunnelAddress, p.AppPort, newznab.PeerPath)
+}
+
+func (m *Service) TestPeer(ctx context.Context, publicKey string) error {
+	peer, ok := m.store.Get().Peer(publicKey)
+	if !ok {
+		return errors.New("select a saved, enabled peer")
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	resp, fail := m.forward(ctx, Origin{}, peer, url.Values{"t": {"caps"}})
+	if fail == nil {
+		defer resp.Body.Close()
+		if newznab.ValidCapabilities(resp.Body) {
+			return nil
+		}
+	}
+	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		return ErrPeerTimeout
+	case fail == newznab.Denied:
+		return ErrPeerDenied
+	case fail != nil:
+		return ErrPeerConnection
+	default:
+		return ErrPeerCapabilities
+	}
 }
 
 func (m *Service) forward(ctx context.Context, origin Origin, peer config.Peer, query url.Values) (*http.Response, *newznab.Failure) {
