@@ -7,9 +7,8 @@ interface Script {
   department: string;
   pitch: number;
   pace: number;
-  turns: { text: string; options: [string, string]; correct: 0 | 1 }[];
+  turns: { text: string; options: [string, string]; correct: 0 | 1; angry: string }[];
   happy: string;
-  angry: string;
 }
 
 const conversations: Record<Worker['spot']['name'], Script> = {
@@ -22,20 +21,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'Did you get my email about how many emails we get?',
         options: ['Yes. I printed it for the archive.', 'I unsubscribed.'],
         correct: 0,
+        angry: 'Unsubscribed? Fine. Enjoy the daily unsubscribe digest.',
       },
       {
         text: 'Excellent. How should we let the others know?',
         options: ['We could just tell them.', 'Reply all. Twice, for redundancy.'],
         correct: 1,
+        angry: 'Out loud? How do I CC my manager on a noise?',
       },
       {
         text: 'And if anyone asks to be taken off the thread?',
         options: ['Take them off.', 'Ask everyone to confirm they saw the request.'],
         correct: 1,
+        angry: 'And let them miss the vote on their own removal?',
       },
     ],
     happy: 'I knew I could count on your continued correspondence.',
-    angry: 'I am copying your manager. And the printer.',
   },
   Len: {
     department: 'Facilities',
@@ -46,20 +47,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'Someone left one second on the microwave. Is it still in use?',
         options: ['No. Press Clear.', 'Yes. That second belongs to somebody.'],
         correct: 1,
+        angry: "Press Clear? That's time theft. I'm calling Payroll.",
       },
       {
         text: 'Exactly. What about my soup?',
         options: ['Book the next available second.', 'Just eat it cold.'],
         correct: 0,
+        angry: "It's frozen solid! I packed a spoon, not a chisel.",
       },
       {
         text: 'My booking ends at noon. What if the soup is still cold?',
         options: ['File for an extension before the beep.', 'Take another minute. Nobody will know.'],
         correct: 0,
+        angry: 'Bev will know. Her lasagna has the noon slot!',
       },
     ],
     happy: 'A reservation! Finally, some order around here.',
-    angry: 'This is how break rooms become break ruins.',
   },
   Kit: {
     department: 'Scheduling',
@@ -70,20 +73,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'We need to cancel the weekly meeting on reducing meetings. Thoughts?',
         options: ['Let us meet to discuss it.', 'Delete the invite and move on.'],
         correct: 0,
+        angry: 'Delete it? I already booked a room for the cancellation!',
       },
       {
         text: 'Should I make that a recurring discussion?',
         options: ['Every Tuesday until we agree to stop.', 'Once should do it.'],
         correct: 0,
+        angry: 'Once? Then when do we approve the minutes?',
       },
       {
         text: 'The only open slot is during our other meeting.',
         options: ['Cancel both.', 'Put a smaller meeting inside it.'],
         correct: 1,
+        angry: 'Both? That leaves a whole hour of unsupervised work!',
       },
     ],
     happy: 'I have never felt more productive. See you on Tuesday.',
-    angry: 'This is going straight to the calendar committee.',
   },
   Dale: {
     department: 'Office Supplies',
@@ -94,20 +99,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'Someone put a pen in the pencil cup. Do you see what that means?',
         options: ['The cup has room.', 'The labels are no longer legally binding.'],
         correct: 1,
+        angry: 'The fridge has room. Shall I put the pen in there?',
       },
       {
         text: 'Precisely. We need a new label. What should it say?',
         options: ['Writing implements, pending review.', 'Cup.'],
         correct: 0,
+        angry: '"Cup"? That authorizes liquids!',
       },
       {
         text: 'I need to sign the requisition. Could I borrow that pen?',
         options: ['Sure, take it.', 'Sorry, that is evidence.'],
         correct: 1,
+        angry: "You'd let me sign with Exhibit A? That was a test!",
       },
     ],
     happy: 'Good catch. I will sign in pencil.',
-    angry: 'I am revoking your access to the good staples.',
   },
   Bev: {
     department: 'Records',
@@ -118,20 +125,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'I found a folder labeled MISCELLANEOUS. Where does it go?',
         options: ['Under M, with the other mysteries.', 'Straight into recycling.'],
         correct: 0,
+        angry: "Recycle it? That's our only copy of the recycling policy!",
       },
       {
         text: 'M is full. It has been full since March.',
         options: ['Throw out March.', 'Open an overflow folder under O.'],
         correct: 1,
+        angry: 'We tried that with May. Now nobody can prove it happened.',
       },
       {
         text: 'Lovely. Where do I put the instructions for finding it?',
         options: ['Inside the folder, for safekeeping.', 'On the wall, where people can read them.'],
         correct: 0,
+        angry: 'On the wall? Then people could find it without me!',
       },
     ],
     happy: 'A perfect paper trail. Not a single loose end.',
-    angry: 'I am putting this incident on file. Somewhere.',
   },
   Gus: {
     department: 'Climate Control',
@@ -142,20 +151,22 @@ const conversations: Record<Worker['spot']['name'], Script> = {
         text: 'It is too hot on my left and too cold on my right. Your recommendation?',
         options: ['Rotate your chair every fifteen minutes.', 'Wear half a sweater.'],
         correct: 0,
+        angry: 'I tried that. HR sent the bare half of me home.',
       },
       {
         text: 'But then I will face away from the screen.',
         options: ['Take a break.', 'Rotate the desk at the same time.'],
         correct: 1,
+        angry: "A break every turn? I'm already on next Thursday's lunch!",
       },
       {
         text: 'My desk is bolted to the floor.',
         options: ['Rotate the building.', 'Then adjust the thermostat.'],
         correct: 0,
+        angry: 'That thermostat is a sticker. I printed it myself.',
       },
     ],
     happy: 'Brilliant. I will ask Facilities to start small. Just this floor.',
-    angry: 'Nobody touches the thermostat. Nobody.',
   },
 };
 
@@ -219,7 +230,8 @@ export class Conversation {
 
   private answer(i: number) {
     if (this.result || !this.line.disabled) return;
-    const good = this.script.turns[this.turn].correct === i;
+    const turn = this.script.turns[this.turn];
+    const good = turn.correct === i;
     if (good) this.sound.success();
     else this.sound.negative();
     const mood = good ? 'happy' : 'angry';
@@ -227,7 +239,7 @@ export class Conversation {
     this.wait = 0.24;
     if (!good || ++this.turn === this.script.turns.length) {
       this.result = mood;
-      this.say(this.script[mood]);
+      this.say(good ? this.script.happy : turn.angry);
     } else this.say(this.script.turns[this.turn].text);
   }
 

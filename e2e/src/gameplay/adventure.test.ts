@@ -195,24 +195,25 @@ test(
     await use('Get out of car', 1350);
 
     const speech = page.locator('#speech');
+    const line = page.locator('#line');
     const choices = speech.getByRole('button').filter({ hasText: /^\d\./ });
     await hold('w', 1560);
     await wait(520);
-    expect(await page.locator('#line').innerText()).toMatch(/^Did/);
+    expect(await line.innerText()).toMatch(/^Did/);
     expect(await choices.count()).toBe(0);
-    await page.locator('#line').click();
+    await line.click();
     await page.setViewportSize({ width: 320, height: 240 });
     expect(await speech.evaluate((panel) => panel.scrollHeight <= panel.clientHeight)).toBe(true);
     await choices.first().click();
     await page.setViewportSize({ width: 1080, height: 768 });
     await wait(2300);
-    expect(await page.locator('#line').innerText()).toContain('Excellent');
+    expect(await line.innerText()).toContain('Excellent');
     await choices.last().click();
     await wait(2300);
-    expect(await page.locator('#line').innerText()).toContain('off the thread');
+    expect(await line.innerText()).toContain('off the thread');
     await choices.last().click();
     await page.keyboard.press('Enter');
-    expect(await page.locator('#line').innerText()).toContain('continued correspondence');
+    expect(await line.innerText()).toContain('continued correspondence');
     await wait(1100);
     expect(await speech.isVisible()).toBe(false);
     expect(await page.locator('#shutter').isVisible()).toBe(false);
@@ -221,19 +222,32 @@ test(
     await hold('w', 1560);
     await hold('d', 585);
     await wait(3100);
-    expect(await page.locator('#line').innerText()).toContain('microwave');
-    await choices.first().click();
+    expect(await line.innerText()).toContain('microwave');
+    await choices.filter({ hasText: 'Press Clear' }).click();
     await wait(1700);
-    expect(await page.locator('#line').innerText()).toContain('break ruins');
+    expect(await line.innerText()).toContain('time theft');
     await wait(2350);
     expect(await speech.isVisible()).toBe(false);
     expect(await completed(server)).toBe(false);
-    // The earlier conversation must be live again at the elevator.
-    await hold('w', 1560);
-    await wait(2400);
-    expect(await page.locator('#line').innerText()).toContain('email');
-    await choices.last().click();
-    await wait(3500);
+    // Each elevator reset lets us make a different mistake in Pam's conversation.
+    const archive = 'printed it for the archive';
+    for (const [answers, reaction] of [
+      [['I unsubscribed.'], 'unsubscribe digest'],
+      [[archive, 'just tell them'], 'Out loud?'],
+      [[archive, 'Reply all.', 'Take them off.'], 'vote on their own removal'],
+    ] as const) {
+      await hold('w', 1560);
+      await page.keyboard.press('Enter');
+      expect(await line.innerText()).toContain('email');
+      for (const answer of answers) {
+        await choices.filter({ hasText: answer }).click();
+        await page.keyboard.press('Enter');
+      }
+      expect(await line.innerText()).toContain(reaction);
+      expect(await choices.count()).toBe(0);
+      await wait(1600);
+      expect(await speech.isVisible()).toBe(false);
+    }
 
     const start = await page.evaluate(() => performance.now());
     await hold('a', 3365);
