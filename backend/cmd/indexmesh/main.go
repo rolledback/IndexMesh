@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,6 +53,10 @@ func run() error {
 	}
 	if *timeout <= 0 || *lifetime <= 0 {
 		return errors.New("timeout and download lifetime must be positive")
+	}
+	adminHost := strings.TrimSpace(os.Getenv("INDEXMESH_ADMIN_HOST"))
+	if net.ParseIP(adminHost) == nil && strings.ContainsAny(adminHost, " \t\r\n:/\\?#@,[]*") {
+		return errors.New("INDEXMESH_ADMIN_HOST must be one hostname or IP address without a scheme or port")
 	}
 
 	store, err := config.Open(*configDir, *staticDir)
@@ -98,7 +103,8 @@ func run() error {
 	}, *timeout)
 	api := handlers.API{Store: store, Mesh: mesh.New(store, prowl, peers, *timeout, *lifetime)}
 	settings := handlers.Admin{
-		Store: store, Mesh: api.Mesh, Prowlarr: prowl, Configure: tunnel.Configure, StaticDir: *staticDir, NewznabPort: port,
+		Store: store, Mesh: api.Mesh, Prowlarr: prowl, Configure: tunnel.Configure,
+		StaticDir: *staticDir, NewznabPort: port, AllowedHost: adminHost,
 	}
 	log.Printf("settings: http://%s; Newznab: http://%s/indexmesh/api; WireGuard: UDP %d", website.Addr(), local.Addr(), cfg.WireGuardPort)
 	return serve(ctx, map[net.Listener]http.Handler{

@@ -1,10 +1,11 @@
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { saved, type Peer } from '../../helpers/api-client';
 import { expectError, expectPrivate, expectStatus } from '../../helpers/assertions';
 import { catalog } from '../../helpers/fixtures';
 import { raw } from '../../helpers/http';
 import { meshEntry, prowlarr } from '../../helpers/prowlarr';
-import { instance } from '../../helpers/server';
+import { installation, instance } from '../../helpers/server';
+import { tunnelClient } from '../../helpers/wireguard';
 import { elements, one, parseXml } from '../../helpers/xml';
 
 test('stale, invalid and cross-origin settings writes leave the last saved state untouched', async () => {
@@ -56,13 +57,57 @@ test('stale, invalid and cross-origin settings writes leave the last saved state
   expect((await a.key()) === key).toBe(true);
 });
 
+function adminHost(host: string | undefined) {
+  vi.stubEnv('INDEXMESH_ADMIN_HOST', host);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+}
+
 test('administration accepts localhost but refuses an external Host without disclosing settings', async () => {
+  adminHost(undefined);
   const s = await instance();
   const get = (host: string) => raw(`${s.admin}/admin/settings`, { headers: { Host: host } });
   const state = saved(await get('localhost'));
   const denied = await get('outside.example');
   expectStatus(denied, 403, 'localhost');
   expectPrivate(denied.body, state.publicKey, state.revision);
+});
+
+test('a URL instead of an admin hostname fails at startup with configuration guidance', async () => {
+  adminHost('http://nas.home.arpa:8088');
+  const s = await installation();
+  await s.rejectStartup([], 'INDEXMESH_ADMIN_HOST');
+});
+
+test.each([
+  ['192.168.1.20', '192.168.1.20:8088'],
+  ['NAS.home.arpa', 'nas.home.arpa:8088'],
+])('only the admin listener accepts the additional host %s', async (configured, host) => {
+  adminHost(configured);
+  const s = await instance();
+  const headers = { host };
+  const state = await s.settings();
+  expectStatus(await raw(s.admin + '/', { headers }), 200, 'Configure Settings');
+  expect(saved(await raw(s.admin + '/admin/settings', { headers }))).toEqual(state);
+  expectStatus(await raw(s.admin + '/admin/settings', { headers: { host: configured + '.other' } }), 403);
+
+  const write = (origin: string) =>
+    raw(s.admin + '/admin/desktop', {
+      method: 'POST',
+      headers: { host, origin, 'Content-Type': 'application/json' },
+    });
+  expectStatus(await write('http://other.example'), 403);
+  expectStatus(await write(`http://${host}`), 200, '"opened":true');
+  expectStatus(await raw(s.admin + '/health'), 200, 'ok');
+
+  const peer = await tunnelClient(s, '172.30.0.11');
+  await s.share(peer.peer);
+  expectStatus(await peer.get('/api?t=caps'), 200, '<caps>');
+  for (const path of ['/', '/game.js', '/admin/desktop', '/admin/settings']) {
+    expectStatus(await peer.get(path, headers), 404);
+    expectStatus(await raw(s.local + path, { headers }), 404);
+  }
 });
 
 test('Generic Newznab advertises supported searches, authenticates data and rejects invalid parameters', async () => {

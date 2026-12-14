@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type Admin struct {
 	Configure   config.Configure
 	StaticDir   string
 	NewznabPort string
+	AllowedHost string
 }
 
 var scripts = "dist"
@@ -68,12 +70,10 @@ func (a Admin) Handler() http.Handler {
 	})
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-		}
-		if host != "localhost" && !net.ParseIP(host).IsLoopback() {
-			http.Error(w, "use localhost for administration", http.StatusForbidden)
+		host := (&url.URL{Host: r.Host}).Hostname()
+		allowed := a.AllowedHost != "" && strings.EqualFold(host, a.AllowedHost)
+		if !allowed && !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+			http.Error(w, "use localhost or the configured administration host", http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")

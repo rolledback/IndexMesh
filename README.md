@@ -85,6 +85,12 @@ The non-root image uses user and group `10001:10001`. A fresh named volume inher
 - **Prowlarr on the host:** use `http://127.0.0.1:9697` in Prowlarr and `http://host.docker.internal:9696` in IndexMesh. On Linux Engine, add `extra_hosts: ["host.docker.internal:host-gateway"]` under the Compose service or `--add-host=host.docker.internal:host-gateway` to `docker run`. Prowlarr must listen on an address reachable from Docker.
 - **Prowlarr in Docker:** join its trusted network with `docker network connect --alias indexmesh NETWORK "$(docker compose ps -q indexmesh)"` after container creation, or use `--network NETWORK` with `docker run`. Substitute your network and service names. Use `http://prowlarr:9696` in IndexMesh and `http://indexmesh:9697` in Prowlarr.
 
+### Optional LAN administration
+
+By default, the adventure and Settings accept only `localhost` and loopback addresses. To open them at `http://192.168.1.20:8088`, set `INDEXMESH_ADMIN_HOST=192.168.1.20` in the service's `environment` and replace the admin port mapping with `"192.168.1.20:8088:8080"`. Substitute your server's LAN address. For a native installation, set the same variable and use `-listen 192.168.1.20:8088`.
+
+The variable allows one additional browser hostname or IP, without a scheme or port. It checks the HTTP `Host`, **not the client's address**. Restrict the admin port to trusted LAN or VPN clients using your firewall; never forward it publicly. IndexMesh's own WireGuard tunnel and the Newznab listener do not serve the UI or admin API.
+
 ## Operation and limits
 
 - Back up the entire configuration directory together. `settings.json` holds pairing details and grants; `secrets.json` holds unencrypted keys. Keep both private (`0600`). An empty directory initializes a new identity. Missing or corrupt installation files require restoring the backup, not regenerating keys. Regenerating the IndexMesh key invalidates the old key and signed links; update Prowlarr.
