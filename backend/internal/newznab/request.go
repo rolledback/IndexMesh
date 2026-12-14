@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -66,6 +67,12 @@ func number(v string) (int, bool) {
 
 func SearchParams(operation string) url.Values {
 	return url.Values{"t": {operation}, "offset": {"0"}, "limit": {strconv.Itoa(MaxLimit)}}
+}
+
+func (q Query) PageParams(offset int) url.Values {
+	params := maps.Clone(q.Params)
+	params.Set("offset", strconv.Itoa(offset))
+	return params
 }
 
 func Parse(values url.Values) (Query, *Failure) {

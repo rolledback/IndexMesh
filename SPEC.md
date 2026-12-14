@@ -33,9 +33,17 @@ Grants default to none. Forwarding grants refer to peer public keys. Indexer gra
 
 ## Merging results
 
-Query at most eight sources concurrently per instance. Prowlarr searches use only `GET /{id}/api` with `X-Api-Key`. Each immediate source gets `offset=0&limit=100`; only its first page (up to 100 items) enters this hop's merge. Sort newest publication first, then exact trimmed title and byte size ascending. Equal titles and sizes identify duplicates; keep the first. Exact ties favor local indexers in ascending ID order, then configured peer order. The stable non-permalink GUID hashes the title and size.
+Query at most eight sources concurrently per instance. Prowlarr searches use only `GET /{id}/api` with `X-Api-Key`. Start each source at `offset=0&limit=100`. Fetch additional pages only until that source has enough distinct releases to cover the requested window, runs out, or reaches 32 pages. All pages share the same search deadline. Advance each source by its raw item count, not the number of unique matches.
 
-Apply the requested offset and limit (default and maximum 100 items) **after** merging. `newznab:response` reports the requested offset and the unique count within that fetched window. An offset at or past the end returns no items. Rebuild metadata from public release fields and numeric attributes, replacing links and enclosures at every hop.
+Stop on a short or empty page. Never use a peer's `total` to decide whether to continue: it may count duplicates or be a large overestimate or underestimate. A full final page can require one extra request to discover the end. Require a matching offset and a nonnegative total when `newznab:response` is present. For individual Prowlarr indexers, honor explicit totals and reject inconsistent counts. Without metadata (as with Prowlarr), also stop on a repeated full page, ignoring changing download tokens. For an overfull legacy response retain only the first 100 and stop: its next offset is ambiguous.
+
+Sort each source page newest publication first, then exact trimmed title and byte size ascending. Merge by comparing the next item from each source, preserving page boundaries within each source. A newer item on a later upstream page cannot displace an earlier result during a direct jump. This favors consistent paging over strict global date order when a source is out of order.
+
+Equal titles and sizes identify duplicates; keep the first. Exact ties favor local indexers in ascending ID order, then configured peer order. The stable non-permalink GUID hashes the title and size. Apply the requested offset and limit (default and maximum 100 items) **after** merging. Rebuild metadata from public release fields and numeric attributes, replacing links and enclosures at every hop.
+
+`newznab:response` reports the requested offset and the known unique count plus one if an upstream page may remain. This is a continuation hint, not a sum of provider totals. At exhaustion the count is exact within the search window. An offset at or past the end returns no items.
+
+Offset zero always starts a fresh search. For consecutive pages, keep consumed GUIDs, source positions and unreturned releases in local memory for up to ten minutes from the initial request (32 searches, estimated 16 MiB payload budget). Scope this state to the caller, `Via` chain, filters and settings revision. This avoids resetting a relay's snapshot when the caller asks for smaller pages or multiple sources overlap. A jump, expiry or eviction rebuilds the prefix. As with any offset-based feed, stable ordering across requests depends on the upstream snapshot.
 
 ## Downloads
 
@@ -51,4 +59,4 @@ Only the owner contacts its Prowlarr's scoped download URL. It follows Usenet re
 
 Return Newznab `<error>` documents: `100` for invalid local credentials, `102` for denied access, `200`/`201` for missing/invalid parameters, `202` for unsupported operations and `300` for missing or expired references. Code `900` distinguishes upstream failure (HTTP 502), no enabled peers (HTTP 503) and a forwarding loop (HTTP 508).
 
-Malformed feeds, timeouts and upstream errors (including HTTP 200 error documents) are failures. Log failed sources locally without private URLs or credentials. If some sources fail, return available matches; if no matches remain before pagination, return an error. IndexMesh cannot detect a failure that Prowlarr itself converts into a valid empty feed.
+Malformed feeds, timeouts and upstream errors (including HTTP 200 error documents) are failures. Log failed sources locally without private URLs or credentials. If some sources fail, return available matches; if no matches remain on the requested page, return an error rather than signaling the end of the search. IndexMesh cannot detect a failure that Prowlarr itself converts into a valid empty feed.

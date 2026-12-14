@@ -96,7 +96,8 @@ The variable allows one additional browser hostname or IP, without a scheme or p
 ## Operation and limits
 
 - Back up the entire configuration directory together. `settings.json` holds pairing details and grants; `secrets.json` holds unencrypted keys. Keep both private (`0600`). An empty directory initializes a new identity. Missing or corrupt installation files require restoring the backup, not regenerating keys. Regenerating the IndexMesh key invalidates the old key and signed links; update Prowlarr.
-- Only XML capabilities, general, television and movie searches, and NZB retrieval are supported. Each hop merges at most 100 results per source. IndexMesh reports failures it can see, but cannot distinguish a genuine empty feed from an error Prowlarr has already converted to one. See [the protocol](SPEC.md) for filters, ordering and partial failures.
+- Only XML capabilities, general, television and movie searches, and NZB retrieval are supported. IndexMesh fetches additional pages as needed, up to 32 pages per source per hop. Each response contains at most 100 unique releases. Deep jumps can consume more indexer quota than sequential paging. See [the protocol](SPEC.md) for ordering, totals and limits.
+- IndexMesh reports failures it can see, but cannot distinguish a genuine empty feed from an error Prowlarr has already converted to one.
 - Requests time out after 15 seconds by default (`-timeout`). Download references expire after 30 minutes (`-download-ttl`), eviction or restart at any hop. Search again for a fresh link. IndexMesh does not download articles.
 
 ## End-to-end tests

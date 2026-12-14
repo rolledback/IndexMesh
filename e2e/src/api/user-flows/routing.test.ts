@@ -89,7 +89,8 @@ test('aggregation merges local and downstream sources before pagination and keep
     for (const [i, item] of got.entries()) expect(item.guid).toBe(all[offset + i].guid);
   }
   for (const idx of [one, two, downstream, other]) {
-    idx.expectCalls('search', 7);
+    // Offsets 2 and 4 continue the first two-item page without restarting any source.
+    idx.expectCalls('search', 5);
     for (const { params } of idx.calls('search')) {
       expect(params.get('offset')).toBe('0');
       expect(params.get('limit')).toBe('100');
@@ -101,7 +102,7 @@ test('aggregation merges local and downstream sources before pagination and keep
   expectPage(await a.query('t=search'), ['private', 'harbor', 'ember']);
   await a.share(d.peer('D'));
   expectPage(await a.query('t=search'), ['private', 'harbor', 'ember']);
-  one.expectCalls('search', 7);
+  one.expectCalls('search', 5);
   one.expectCalls('get', 2);
 });
 

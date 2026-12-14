@@ -111,10 +111,10 @@ func (m *Service) TestPeer(ctx context.Context, publicKey string, search bool) (
 		}
 		params := newznab.SearchParams("search")
 		params.Set("extended", "1")
-		var items []newznab.Release
-		items, fail = m.searchPeer(ctx, Origin{}, peer, params)
+		var page newznab.Page
+		page, fail = m.searchPeer(ctx, Origin{}, peer, newznab.Query{Params: params}, 0)
 		if fail == nil {
-			return len(items), nil
+			return len(page.Items), nil
 		}
 	} else {
 		var resp *http.Response
@@ -173,22 +173,22 @@ func (m *Service) forward(ctx context.Context, origin Origin, peer config.Peer, 
 	}
 }
 
-func (m *Service) searchPeer(ctx context.Context, origin Origin, p config.Peer, q url.Values) ([]newznab.Release, *newznab.Failure) {
-	resp, fail := m.forward(ctx, origin, p, q)
+func (m *Service) searchPeer(ctx context.Context, origin Origin, p config.Peer, q newznab.Query, offset int) (newznab.Page, *newznab.Failure) {
+	resp, fail := m.forward(ctx, origin, p, q.PageParams(offset))
 	if fail != nil {
-		return nil, fail
+		return newznab.Page{}, fail
 	}
 	defer resp.Body.Close()
-	items, fail := newznab.ReadFeed(resp.Body)
+	page, fail := newznab.ReadFeed(resp.Body, offset)
 	if fail != nil {
-		return nil, fail
+		return newznab.Page{}, fail
 	}
-	for i, item := range items {
+	for i, item := range page.Items {
 		id, err := peerDownloadID(p, item.Link)
 		if err != nil {
-			return nil, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: %s", i+1, err))
+			return newznab.Page{}, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: %s", i+1, err))
 		}
-		items[i].Link = id
+		page.Items[i].Link = id
 	}
-	return items, nil
+	return page, nil
 }

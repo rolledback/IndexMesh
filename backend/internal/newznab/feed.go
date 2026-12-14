@@ -27,6 +27,16 @@ type Release struct {
 	Attributes  []Attribute
 }
 
+func (r Release) Identity() [sha256.Size]byte {
+	return sha256.Sum256([]byte(r.Title + "\x00" + strconv.FormatInt(r.Size, 10)))
+}
+
+type Page struct {
+	Items    []Release
+	RawCount int
+	Total    *int
+}
+
 type enclosure struct {
 	URL    string `xml:"url,attr"`
 	Type   string `xml:"type,attr"`
@@ -128,31 +138,33 @@ func ValidCapabilities(body io.Reader) bool {
 	return readXML(body, 64<<10, &caps) && caps.Error == nil && strings.TrimSpace(caps.Server.Version) != ""
 }
 
-func ReadFeed(body io.Reader) ([]Release, *Failure) {
+func ReadFeed(body io.Reader, offset int) (Page, *Failure) {
 	var feed incoming
 	if !readXML(body, 8<<20, &feed) || feed.Channel == nil {
-		return nil, Upstream.WithDetail("invalid, incomplete or oversized RSS feed")
+		return Page{}, Upstream.WithDetail("invalid, incomplete or oversized RSS feed")
 	}
 	if feed.Error != nil || feed.Channel.Error != nil {
-		return nil, Upstream.WithDetail("Newznab error in RSS feed")
+		return Page{}, Upstream.WithDetail("Newznab error in RSS feed")
 	}
 	ch := feed.Channel
-	if ch.Response != nil && (ch.Response.Offset != 0 || ch.Response.Total < len(ch.Items)) {
-		return nil, Upstream.WithDetail("inconsistent search page metadata")
+	page := Page{RawCount: len(ch.Items)}
+	if meta := ch.Response; meta != nil {
+		if meta.Offset != offset || meta.Total < 0 {
+			return Page{}, Upstream.WithDetail("inconsistent search page metadata")
+		}
+		page.Total = &meta.Total
 	}
-	// Prowlarr omits newznab:response, even on a successful empty channel.
-	if len(ch.Items) == 0 && (ch.Response == nil && ch.Title == "" || ch.Response != nil && ch.Response.Total != 0) {
-		return nil, Upstream.WithDetail("incomplete empty search page")
+	if page.RawCount == 0 && ch.Response == nil && ch.Title == "" {
+		return Page{}, Upstream.WithDetail("incomplete empty search page")
 	}
-	var releases []Release
-	for i, raw := range ch.Items[:min(len(ch.Items), MaxLimit)] {
+	for i, raw := range ch.Items[:min(page.RawCount, MaxLimit)] {
 		release, ok := raw.release(raw.Attributes)
 		if !ok {
-			return nil, Upstream.WithDetail(fmt.Sprintf("result %d: invalid release metadata", i+1))
+			return Page{}, Upstream.WithDetail(fmt.Sprintf("result %d: invalid release metadata", i+1))
 		}
-		releases = append(releases, release)
+		page.Items = append(page.Items, release)
 	}
-	return releases, nil
+	return page, nil
 }
 
 type outgoingItem struct {
@@ -184,7 +196,7 @@ func WriteFeed(w http.ResponseWriter, releases []Release, offset, total int) {
 			Title: r.Title, PubDate: r.Published.UTC().Format(time.RFC1123Z), Link: r.Link,
 			Size: size, Enclosure: enclosure{r.Link, "application/x-nzb", size}, Categories: r.Categories,
 		}}
-		out.GUID.Text = fmt.Sprintf("%x", sha256.Sum256([]byte(r.Title+"\x00"+size)))
+		out.GUID.Text = fmt.Sprintf("%x", r.Identity())
 		out.Attributes = append(r.Attributes, Attribute{"size", size})
 		for _, category := range r.Categories {
 			out.Attributes = append(out.Attributes, Attribute{"category", category})

@@ -135,23 +135,30 @@ func (c *Client) Refresh(ctx context.Context) error {
 	return c.store.Reconcile(s, list)
 }
 
-func (c *Client) Search(ctx context.Context, s config.State, id int, params url.Values) ([]newznab.Release, *newznab.Failure) {
-	target := fmt.Sprintf("%s/%d/api?%s", s.ProwlarrURL, id, params.Encode())
+func (c *Client) Search(ctx context.Context, s config.State, id int, q newznab.Query, offset int) (newznab.Page, *newznab.Failure) {
+	target := fmt.Sprintf("%s/%d/api?%s", s.ProwlarrURL, id, q.PageParams(offset).Encode())
 	resp, err := c.get(ctx, target, s.ProwlarrKey)
 	if err != nil {
-		return nil, newznab.Upstream.WithDetail("Prowlarr search request failed")
+		return newznab.Page{}, newznab.Upstream.WithDetail("Prowlarr search request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, newznab.Upstream.WithDetail(fmt.Sprintf("Prowlarr returned HTTP %d", resp.StatusCode))
+		return newznab.Page{}, newznab.Upstream.WithDetail(fmt.Sprintf("Prowlarr returned HTTP %d", resp.StatusCode))
 	}
-	releases, failure := newznab.ReadFeed(resp.Body)
-	for i, r := range releases {
-		if !ownerLink(s.ProwlarrURL, id, r.Link) || strings.Contains(r.Title, s.ProwlarrKey) || strings.Contains(r.Title, s.IndexMeshKey) {
-			return nil, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: invalid Prowlarr download link or title", i+1))
+	page, failure := newznab.ReadFeed(resp.Body, offset)
+	// Unlike merged peer estimates, explicit per-indexer counts must agree with the page.
+	if page.Total != nil {
+		n := page.RawCount
+		if n == 0 && *page.Total > offset || n > 0 && *page.Total < offset+n {
+			return newznab.Page{}, newznab.Upstream.WithDetail("inconsistent search page metadata")
 		}
 	}
-	return releases, failure
+	for i, r := range page.Items {
+		if !ownerLink(s.ProwlarrURL, id, r.Link) || strings.Contains(r.Title, s.ProwlarrKey) || strings.Contains(r.Title, s.IndexMeshKey) {
+			return newznab.Page{}, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: invalid Prowlarr download link or title", i+1))
+		}
+	}
+	return page, failure
 }
 
 func ownerLink(base string, id int, link string) bool {
