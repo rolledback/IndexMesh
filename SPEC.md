@@ -41,7 +41,9 @@ Apply the requested offset and limit (default and maximum 100 items) **after** m
 
 Each instance remembers up to 8,192 random references in memory, oldest evicted first. They expire after 30 minutes by default or on restart. Each binds the requesting identity to one specific next peer and reference, or to the originating Prowlarr source and private download URL. Recheck the caller, grants and enabled state at each hop. Never accept a client-provided destination.
 
-Peer links use `/api?t=get&id=...`. Prowlarr follows enclosures verbatim, so local enclosures use `/indexmesh/download/{id}/{proof}` with an HMAC-SHA256 proof over `download:{id}` using the local IndexMesh key, encoded as unpadded base64url. This authorizes only the selected download, does not disclose the key and stops working on rotation. Treat these signed links as private.
+Peer links use `http://<tunnel-address>:<application-port>/api?t=get&id=...`. The port may be omitted only for HTTP port 80. An opaque ID may contain up to 2,048 bytes after URL decoding. Only the ID is retained; downloads always use the configured peer endpoint.
+
+Prowlarr follows enclosures verbatim, so local enclosures use `/indexmesh/download/{id}/{proof}` with an HMAC-SHA256 proof over `download:{id}` using the local IndexMesh key, encoded as unpadded base64url. This authorizes only the selected download, does not disclose the key and stops working on rotation. Treat these signed links as private.
 
 Only the owner contacts its Prowlarr's scoped download URL. It follows Usenet redirects there, without copying any authentication, referrer or mesh headers. Other hops accept no redirects. Stream only the NZB bytes, with fresh response headers.
 

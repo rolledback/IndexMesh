@@ -115,7 +115,7 @@ func adminError(w http.ResponseWriter, err error) {
 	case errors.Is(err, mesh.ErrPeerDenied):
 		status = http.StatusForbidden
 	case errors.Is(err, prowlarr.ErrDiscovery), errors.Is(err, prowlarr.ErrCredentials),
-		errors.Is(err, mesh.ErrPeerConnection), errors.Is(err, mesh.ErrPeerCapabilities):
+		errors.Is(err, mesh.ErrPeerConnection), errors.Is(err, mesh.ErrPeerCapabilities), errors.Is(err, mesh.ErrPeerSearch):
 		status = http.StatusBadGateway
 	}
 	jsonResponse(w, status, map[string]string{"error": err.Error()})
@@ -162,17 +162,23 @@ func (a Admin) peers(w http.ResponseWriter, r *http.Request) {
 func (a Admin) testPeer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		PublicKey string `json:"publicKey"`
+		Search    bool   `json:"search"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		adminError(w, err)
 		return
 	}
 	start := time.Now()
-	if err := a.Mesh.TestPeer(r.Context(), in.PublicKey); err != nil {
+	count, err := a.Mesh.TestPeer(r.Context(), in.PublicKey, in.Search)
+	if err != nil {
 		adminError(w, err)
 		return
 	}
-	jsonResponse(w, http.StatusOK, map[string]int64{"latencyMs": time.Since(start).Milliseconds()})
+	result := map[string]int64{"latencyMs": time.Since(start).Milliseconds()}
+	if in.Search {
+		result["results"] = int64(count)
+	}
+	jsonResponse(w, http.StatusOK, result)
 }
 
 func (a Admin) prowlarr(w http.ResponseWriter, r *http.Request) {

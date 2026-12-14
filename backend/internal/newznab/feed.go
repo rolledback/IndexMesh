@@ -130,22 +130,25 @@ func ValidCapabilities(body io.Reader) bool {
 
 func ReadFeed(body io.Reader) ([]Release, *Failure) {
 	var feed incoming
-	if !readXML(body, 8<<20, &feed) || feed.Error != nil || feed.Channel == nil || feed.Channel.Error != nil {
-		return nil, Upstream
+	if !readXML(body, 8<<20, &feed) || feed.Channel == nil {
+		return nil, Upstream.WithDetail("invalid, incomplete or oversized RSS feed")
+	}
+	if feed.Error != nil || feed.Channel.Error != nil {
+		return nil, Upstream.WithDetail("Newznab error in RSS feed")
 	}
 	ch := feed.Channel
 	if ch.Response != nil && (ch.Response.Offset != 0 || ch.Response.Total < len(ch.Items)) {
-		return nil, Upstream
+		return nil, Upstream.WithDetail("inconsistent search page metadata")
 	}
 	// Prowlarr omits newznab:response, even on a successful empty channel.
 	if len(ch.Items) == 0 && (ch.Response == nil && ch.Title == "" || ch.Response != nil && ch.Response.Total != 0) {
-		return nil, Upstream
+		return nil, Upstream.WithDetail("incomplete empty search page")
 	}
 	var releases []Release
-	for _, raw := range ch.Items[:min(len(ch.Items), MaxLimit)] {
+	for i, raw := range ch.Items[:min(len(ch.Items), MaxLimit)] {
 		release, ok := raw.release(raw.Attributes)
 		if !ok {
-			return nil, Upstream
+			return nil, Upstream.WithDetail(fmt.Sprintf("result %d: invalid release metadata", i+1))
 		}
 		releases = append(releases, release)
 	}

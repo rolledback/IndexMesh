@@ -20,6 +20,7 @@ var (
 	ErrPeerDenied       = errors.New("access denied by peer")
 	ErrPeerConnection   = errors.New("could not connect to peer")
 	ErrPeerCapabilities = errors.New("invalid capabilities response from peer")
+	ErrPeerSearch       = errors.New("peer search failed")
 )
 
 // The zero value is the local, key-authenticated Prowlarr listener.
@@ -68,33 +69,74 @@ func Incoming(s config.State, remote string, via []string) (Origin, *newznab.Fai
 	return origin, nil
 }
 
-func endpoint(p config.Peer) string {
-	return fmt.Sprintf("http://%s:%d%s", p.TunnelAddress, p.AppPort, newznab.PeerPath)
+func peerHost(p config.Peer) string {
+	return fmt.Sprintf("%s:%d", p.TunnelAddress, p.AppPort)
 }
 
-func (m *Service) TestPeer(ctx context.Context, publicKey string) error {
+func peerDownloadID(p config.Peer, link string) (string, error) {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" || u.Path != newznab.PeerPath {
+		return "", errors.New("invalid peer download URL")
+	}
+	implicitHTTP := p.AppPort == 80 && u.Host == p.TunnelAddress
+	if !implicitHTTP && u.Host != peerHost(p) {
+		return "", errors.New("download endpoint does not match the configured peer")
+	}
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil || params.Get("t") != "get" || len(params) != 2 {
+		return "", errors.New("expected t=get and one valid download ID")
+	}
+	get, invalid := newznab.Parse(params)
+	if invalid != nil {
+		return "", fmt.Errorf("invalid download reference: %s", invalid.Diagnostic())
+	}
+	// Only the opaque ID survives. The next request always uses the configured tunnel endpoint.
+	return get.ID, nil
+}
+
+func (m *Service) TestPeer(ctx context.Context, publicKey string, search bool) (int, error) {
 	peer, ok := m.store.Get().Peer(publicKey)
 	if !ok {
-		return errors.New("select a saved, enabled peer")
+		return 0, errors.New("select a saved, enabled peer")
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	resp, fail := m.forward(ctx, Origin{}, peer, url.Values{"t": {"caps"}})
-	if fail == nil {
-		defer resp.Body.Close()
-		if newznab.ValidCapabilities(resp.Body) {
-			return nil
+	var fail *newznab.Failure
+	if search {
+		select {
+		case m.slots <- struct{}{}:
+			defer func() { <-m.slots }()
+		case <-ctx.Done():
+			return 0, ErrPeerTimeout
+		}
+		params := newznab.SearchParams("search")
+		params.Set("extended", "1")
+		var items []newznab.Release
+		items, fail = m.searchPeer(ctx, Origin{}, peer, params)
+		if fail == nil {
+			return len(items), nil
+		}
+	} else {
+		var resp *http.Response
+		resp, fail = m.forward(ctx, Origin{}, peer, url.Values{"t": {"caps"}})
+		if fail == nil {
+			defer resp.Body.Close()
+			if newznab.ValidCapabilities(resp.Body) {
+				return 0, nil
+			}
 		}
 	}
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		return ErrPeerTimeout
+		return 0, ErrPeerTimeout
 	case fail == newznab.Denied:
-		return ErrPeerDenied
-	case fail != nil:
-		return ErrPeerConnection
+		return 0, ErrPeerDenied
+	case search:
+		return 0, fmt.Errorf("%w: %s", ErrPeerSearch, fail.Diagnostic())
+	case fail == nil:
+		return 0, ErrPeerCapabilities
 	default:
-		return ErrPeerCapabilities
+		return 0, ErrPeerConnection
 	}
 }
 
@@ -102,14 +144,18 @@ func (m *Service) forward(ctx context.Context, origin Origin, peer config.Peer, 
 	if origin.visited[config.HexKey(peer.PublicKey)] {
 		return nil, newznab.Loop
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", endpoint(peer)+"?"+query.Encode(), nil)
+	target := "http://" + peerHost(peer) + newznab.PeerPath + "?" + query.Encode()
+	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
 		return nil, newznab.Upstream
 	}
 	req.Header.Set("Via", origin.via+"1.1 "+m.id)
 	resp, err := m.peers.Do(req)
 	if err != nil {
-		return nil, newznab.Upstream
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, newznab.Upstream.WithDetail("peer request timed out")
+		}
+		return nil, newznab.Upstream.WithDetail("peer connection failed")
 	}
 	if resp.StatusCode == 200 {
 		return resp, nil
@@ -123,7 +169,7 @@ func (m *Service) forward(ctx context.Context, origin Origin, peer config.Peer, 
 	case 508:
 		return nil, newznab.Loop
 	default:
-		return nil, newznab.Upstream
+		return nil, newznab.Upstream.WithDetail(fmt.Sprintf("peer returned HTTP %d", resp.StatusCode))
 	}
 }
 
@@ -134,18 +180,15 @@ func (m *Service) searchPeer(ctx context.Context, origin Origin, p config.Peer, 
 	}
 	defer resp.Body.Close()
 	items, fail := newznab.ReadFeed(resp.Body)
-	for i, item := range items {
-		u, err := url.Parse(item.Link)
-		if err != nil || u.Scheme+"://"+u.Host+u.Path != endpoint(p) || u.User != nil {
-			return nil, newznab.Upstream
-		}
-		params, err := url.ParseQuery(u.RawQuery)
-		get, invalid := newznab.Parse(params)
-		if err != nil || invalid != nil || get.Type != "get" || len(params) != 2 {
-			return nil, newznab.Upstream
-		}
-		// Only the opaque ID survives. The next request always uses the configured tunnel endpoint.
-		items[i].Link = get.ID
+	if fail != nil {
+		return nil, fail
 	}
-	return items, fail
+	for i, item := range items {
+		id, err := peerDownloadID(p, item.Link)
+		if err != nil {
+			return nil, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: %s", i+1, err))
+		}
+		items[i].Link = id
+	}
+	return items, nil
 }

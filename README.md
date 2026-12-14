@@ -31,6 +31,8 @@ Flag paths are relative to `backend/`. `-static` selects the site directory. `-w
 
 **Test connection** beside an enabled peer checks that peer's Newznab capabilities (`/api?t=caps`) over WireGuard and shows the round-trip time. It works without shared indexers and does not run a search.
 
+To diagnose a peer that passes **Test connection** but fails in Prowlarr, use the trusted administration listener. `GET /admin/settings` lists saved peers and their public keys. Send `POST /admin/peers/test` with `Content-Type: application/json` and `{"publicKey":"<peer public key>","search":true}`. This runs one real Prowlarr-style search against that peer and can consume indexer quota. It returns `latencyMs` and the number of validated results (`results`), or a sanitized error. It does not return titles, links or tokens, download files, or require a Prowlarr or IndexMesh API key. Omitting `search` keeps the capabilities-only check.
+
 **Prowlarr's connection test needs at least one release** from `t=search&extended=1`. A working tunnel and successful capability discovery are not enough. Make sure a peer has shared an enabled indexer with results before testing the entry.
 
 ## Docker

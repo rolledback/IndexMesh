@@ -83,7 +83,7 @@ test('opening Settings is installation-local, durable and independent of the act
   expectStatus(await raw(a.local + '/admin/desktop'), 404);
 });
 
-test('Test connection checks only the selected peer for capabilities without search grants', async () => {
+test('peer checks target only the selected peer and search only when requested', async () => {
   const caller = await instance('-timeout=2s');
   const owner = await instance();
   const peer = owner.peer('Enabled without grants');
@@ -98,11 +98,14 @@ test('Test connection checks only the selected peer for capabilities without sea
   const other = await tunnelServer(caller, endpoint, '172.30.0.12', 9698);
   const before = await caller.share(other, peer);
   const check = (publicKey: string) => caller.adminCall('POST', 'peers/test', { publicKey });
+  const search = (publicKey: string) => caller.adminCall('POST', 'peers/test', { publicKey, search: true });
   const reply = await check(peer.publicKey);
   expectStatus(reply, 200);
-  const { latencyMs } = JSON.parse(reply.body.toString());
-  expect(Number.isSafeInteger(latencyMs)).toBe(true);
-  expect(latencyMs).toBeGreaterThanOrEqual(0);
+  const result = JSON.parse(reply.body.toString());
+  expect(Number.isSafeInteger(result.latencyMs)).toBe(true);
+  expect(result.latencyMs).toBeGreaterThanOrEqual(0);
+  expect(result).not.toHaveProperty('results');
+  expectStatus(await search(peer.publicKey), 403, 'access denied');
   expect(requests).toEqual([]);
 
   expectStatus(await check(other.publicKey), 403, 'access denied');
@@ -110,15 +113,23 @@ test('Test connection checks only the selected peer for capabilities without sea
   const invalid = await check(other.publicKey);
   expectStatus(invalid, 502, 'invalid capabilities');
   expectPrivate(invalid.body, 'private-provider-error');
+  status = 503;
+  expectStatus(await search(other.publicKey), 502, 'HTTP 503');
+  status = 200;
+  const malformed = await search(other.publicKey);
+  expectStatus(malformed, 502, 'RSS feed');
+  expectPrivate(malformed.body, 'private-provider-error');
   expect(await caller.settings()).toEqual(before);
   expect(await owner.settings()).toEqual(remote);
 
   expectStatus(await caller.adminCall('POST', 'peers/test', other), 400);
   await caller.share({ ...other, enabled: false });
   expectStatus(await check(other.publicKey), 400, 'enabled peer');
+  expectStatus(await search(other.publicKey), 400, 'enabled peer');
   expectStatus(await check(peer.publicKey), 400, 'saved');
   const caps = { method: 'GET', path: '/api?t=caps', hasKey: false };
-  expect(requests).toEqual([caps, caps]);
+  const query = { method: 'GET', path: '/api?extended=1&limit=100&offset=0&t=search', hasKey: false };
+  expect(requests).toEqual([caps, caps, query, query]);
 });
 
 test('identity, private file permissions and independent keys survive edits, rotation and restarts', async () => {

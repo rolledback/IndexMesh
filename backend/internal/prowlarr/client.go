@@ -139,16 +139,16 @@ func (c *Client) Search(ctx context.Context, s config.State, id int, params url.
 	target := fmt.Sprintf("%s/%d/api?%s", s.ProwlarrURL, id, params.Encode())
 	resp, err := c.get(ctx, target, s.ProwlarrKey)
 	if err != nil {
-		return nil, newznab.Upstream
+		return nil, newznab.Upstream.WithDetail("Prowlarr search request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, newznab.Upstream
+		return nil, newznab.Upstream.WithDetail(fmt.Sprintf("Prowlarr returned HTTP %d", resp.StatusCode))
 	}
 	releases, failure := newznab.ReadFeed(resp.Body)
-	for _, r := range releases {
+	for i, r := range releases {
 		if !ownerLink(s.ProwlarrURL, id, r.Link) || strings.Contains(r.Title, s.ProwlarrKey) || strings.Contains(r.Title, s.IndexMeshKey) {
-			return nil, newznab.Upstream
+			return nil, newznab.Upstream.WithDetail(fmt.Sprintf("result %d: invalid Prowlarr download link or title", i+1))
 		}
 	}
 	return releases, failure

@@ -129,9 +129,9 @@ func (m *Service) Search(ctx context.Context, origin Origin, q newznab.Query) ([
 	for _, b := range batches {
 		if b.fail != nil {
 			if b.indexer != 0 {
-				log.Printf("search: Prowlarr indexer %d failed: %s", b.indexer, b.fail.Description)
+				log.Printf("search: Prowlarr indexer %d failed: %s", b.indexer, b.fail.Diagnostic())
 			} else {
-				log.Printf("search: peer %.12s failed: %s", config.HexKey(b.peer.PublicKey), b.fail.Description)
+				log.Printf("search: peer %.12s failed: %s", config.HexKey(b.peer.PublicKey), b.fail.Diagnostic())
 			}
 			if len(batches) == 1 && failure == nil {
 				failure = b.fail

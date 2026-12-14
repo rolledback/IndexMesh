@@ -1,6 +1,7 @@
 package newznab
 
 import (
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -11,28 +12,40 @@ import (
 )
 
 const (
-	LocalPath = "/indexmesh/api"
-	PeerPath  = "/api"
-	MaxLimit  = 100
+	LocalPath  = "/indexmesh/api"
+	PeerPath   = "/api"
+	MaxLimit   = 100
+	maxIDBytes = 2048
 )
 
 type Failure struct {
 	Status      int    `xml:"-"`
 	Code        int    `xml:"code,attr"`
 	Description string `xml:"description,attr"`
+	detail      string
 }
 
 var (
-	Credentials = &Failure{401, 100, "Incorrect user credentials"}
-	Denied      = &Failure{403, 102, "Insufficient privileges"}
-	Missing     = &Failure{400, 200, "Missing parameter"}
-	Invalid     = &Failure{400, 201, "Incorrect parameter"}
-	Unsupported = &Failure{400, 202, "No such function"}
-	NotFound    = &Failure{404, 300, "No such item or reference expired"}
-	Upstream    = &Failure{502, 900, "Upstream request failed"}
-	Unavailable = &Failure{503, 900, "No available peers"}
-	Loop        = &Failure{508, 900, "Forwarding loop"}
+	Credentials = &Failure{Status: 401, Code: 100, Description: "Incorrect user credentials"}
+	Denied      = &Failure{Status: 403, Code: 102, Description: "Insufficient privileges"}
+	Missing     = &Failure{Status: 400, Code: 200, Description: "Missing parameter"}
+	Invalid     = &Failure{Status: 400, Code: 201, Description: "Incorrect parameter"}
+	Unsupported = &Failure{Status: 400, Code: 202, Description: "No such function"}
+	NotFound    = &Failure{Status: 404, Code: 300, Description: "No such item or reference expired"}
+	Upstream    = &Failure{Status: 502, Code: 900, Description: "Upstream request failed"}
+	Unavailable = &Failure{Status: 503, Code: 900, Description: "No available peers"}
+	Loop        = &Failure{Status: 508, Code: 900, Description: "Forwarding loop"}
 )
+
+// Keep diagnostics local to the operator. Never pass raw URLs, payloads or transport errors.
+func (f Failure) WithDetail(detail string) *Failure {
+	f.detail = detail
+	return &f
+}
+
+func (f *Failure) Diagnostic() string {
+	return cmp.Or(f.detail, f.Description)
+}
 
 func (f *Failure) Write(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -51,8 +64,12 @@ func number(v string) (int, bool) {
 	return int(n), err == nil
 }
 
+func SearchParams(operation string) url.Values {
+	return url.Values{"t": {operation}, "offset": {"0"}, "limit": {strconv.Itoa(MaxLimit)}}
+}
+
 func Parse(values url.Values) (Query, *Failure) {
-	q := Query{Type: values.Get("t"), Limit: MaxLimit, Params: url.Values{}}
+	q := Query{Type: values.Get("t"), Limit: MaxLimit}
 	switch q.Type {
 	case "":
 		return q, Missing
@@ -60,6 +77,7 @@ func Parse(values url.Values) (Query, *Failure) {
 	default:
 		return q, Unsupported
 	}
+	q.Params = SearchParams(q.Type)
 	for name, vs := range values {
 		if len(vs) != 1 {
 			return q, Invalid
@@ -74,7 +92,10 @@ func Parse(values url.Values) (Query, *Failure) {
 			}
 			continue
 		case "id":
-			if q.Type != "get" || len(value) > 128 || strings.ContainsAny(value, "/:?&") {
+			if len(value) > maxIDBytes {
+				return q, Invalid.WithDetail(fmt.Sprintf("download ID exceeds %d bytes", maxIDBytes))
+			}
+			if q.Type != "get" || strings.ContainsAny(value, "/:?&") {
 				return q, Invalid
 			}
 			q.ID = value
@@ -130,9 +151,6 @@ func Parse(values url.Values) (Query, *Failure) {
 	if q.Type == "get" && q.ID == "" {
 		return q, Missing
 	}
-	q.Params.Set("t", q.Type)
-	q.Params.Set("offset", "0")
-	q.Params.Set("limit", strconv.Itoa(MaxLimit))
 	return q, nil
 }
 

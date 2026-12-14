@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 import { expectError, expectFile, expectPage, expectPrivate, expectStatus } from '../../helpers/assertions';
-import { raw } from '../../helpers/http';
+import { fixture, nzb } from '../../helpers/fixtures';
+import { listen, raw } from '../../helpers/http';
 import { indexer } from '../../helpers/indexer';
 import { meshEntry, prowlarr } from '../../helpers/prowlarr';
 import { instance } from '../../helpers/server';
-import { observe, tunnelClient, viaID } from '../../helpers/wireguard';
+import { observe, tunnelClient, tunnelServer, viaID } from '../../helpers/wireguard';
+import { newznab } from '../../helpers/xml';
 
 test('peer listener authenticates the tunnel, isolates administration, and preserves Via on searches and downloads', async () => {
   const a = await instance();
@@ -106,36 +108,124 @@ test('peer listener authenticates the tunnel, isolates administration, and prese
   pb.expectIDs('search');
 });
 
-test.each(['different destination', 'missing reference'])(
-  'rejects an incompatible peer link and recovers: %s',
-  async (problem) => {
-    const a = await instance();
-    const owner = await instance();
-    const idx = await indexer('aurora');
-    const p = await prowlarr(idx.entry(7, 'shared'));
-    await owner.connect(p);
-    const relay = await observe(a, owner);
-    await owner.share({ ...relay.fromCaller, indexers: [7] });
-    await a.share(relay.toOwner);
-    const { tunnelAddress, appPort } = relay.toOwner;
-    relay.replaceNextLink(
-      problem === 'different destination'
-        ? `${idx.url}/api?t=get&id=aurora`
-        : `http://${tunnelAddress}:${appPort}/api?t=get&id=`,
-    );
-    const denied = await a.query('t=search');
-    expectError(denied, 502, 900);
-    expectPrivate(denied.body, 'Aurora');
-    expect(relay.pending).toBe(false);
-    expect(relay.seen.calls('get').length).toBe(0);
-    p.expectIDs('download');
-    idx.expectCalls('get', 0);
+test.each([
+  'different destination',
+  'missing reference',
+  'missing nondefault port',
+  'extra parameter',
+  'wrong scheme',
+] as const)('rejects an incompatible peer link and recovers: %s', async (problem) => {
+  const a = await instance();
+  const owner = await instance();
+  const idx = await indexer('aurora');
+  const p = await prowlarr(idx.entry(7, 'shared'));
+  await owner.connect(p);
+  const relay = await observe(a, owner);
+  await owner.share({ ...relay.fromCaller, indexers: [7] });
+  await a.share(relay.toOwner);
+  const { tunnelAddress, appPort } = relay.toOwner;
+  const endpoint = `${tunnelAddress}:${appPort}/api`;
+  const links = {
+    'different destination': `${idx.url}/api?t=get&id=aurora`,
+    'missing reference': `http://${endpoint}?t=get&id=`,
+    'missing nondefault port': `http://${tunnelAddress}/api?t=get&id=aurora`,
+    'extra parameter': `http://${endpoint}?t=get&id=aurora&apikey=private-query`,
+    'wrong scheme': `https://${endpoint}?t=get&id=aurora`,
+  };
+  relay.replaceNextLink(links[problem]);
+  const denied = await a.query('t=search');
+  expectError(denied, 502, 900);
+  expectPrivate(denied.body, 'Aurora');
+  expectPrivate(a.logs(), 'private-query', tunnelAddress, 'aurora');
+  expect(relay.pending).toBe(false);
+  expect(relay.seen.calls('get').length).toBe(0);
+  p.expectIDs('download');
+  idx.expectCalls('get', 0);
 
-    const [hit] = expectPage(await a.query('t=search'), ['aurora']);
+  const [hit] = expectPage(await a.query('t=search'), ['aurora']);
+  expectFile(await raw(hit.link), 'aurora');
+  p.expectIDs('search', 7, 7);
+  p.expectIDs('download', 7);
+  idx.expectCalls('search', 2);
+  idx.expectCalls('get', 1);
+});
+
+test('an HTTP relay can omit port 80 and return long opaque IDs without exposing them', async () => {
+  const a = await instance();
+  const ip = '172.30.0.20';
+  const release = fixture('aurora');
+  const gets: string[] = [];
+  let port = '';
+  let id = 'opaque-_'.repeat(25);
+  let count = 400;
+  const relay = await listen(async (req, res) => {
+    const url = new URL(req.url!, `http://${ip}`);
+    expect(url.pathname).toBe('/api');
+    expect(req.headers['x-api-key']).toBeUndefined();
+    if (url.searchParams.get('t') === 'get') {
+      gets.push(url.searchParams.get('id')!);
+      res.writeHead(200, { 'Content-Type': 'application/x-nzb' }).end(nzb('aurora'));
+      return;
+    }
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      t: 'search',
+      extended: '1',
+      offset: '0',
+      limit: '100',
+    });
+    const link = `http://${ip}${port}/api?t=get&amp;id=${encodeURIComponent(id)}`;
+    const item = `<item><title>${release.Title}</title>
+      <link>${link}</link><pubDate>${new Date(release.Date).toUTCString()}</pubDate>
+      <enclosure url="${link}" length="${release.Size}" type="application/x-nzb"/>
+      <newznab:attr name="size" value="${release.Size}"/><newznab:attr name="category" value="${release.Category}"/>
+      <newznab:attr name="tvdbid" value="${release.TVDB}"/><newznab:attr name="files" value="6"/>
+      </item>`;
+    // Some relays merge a page per indexer. The public feed deduplicates after reading the first 100.
+    res.writeHead(200, { 'Content-Type': 'application/rss+xml' }).end(
+      `<rss version="2.0" xmlns:newznab="${newznab}"><channel><title>relay</title>
+      <newznab:response offset="0" total="2417"/>${item.repeat(count)}</channel></rss>`,
+    );
+  });
+  const peer = await tunnelServer(a, relay, ip, 80);
+  await a.share(peer);
+  const check = () => a.adminCall('POST', 'peers/test', { publicKey: peer.publicKey, search: true });
+  const search = () => a.query('t=search&extended=1');
+  const accepted = async () => {
+    const reply = await search();
+    const [hit] = expectPage(reply, ['aurora']);
+    expectPrivate(reply.body, id, ip);
     expectFile(await raw(hit.link), 'aurora');
-    p.expectIDs('search', 7, 7);
-    p.expectIDs('download', 7);
-    idx.expectCalls('search', 2);
-    idx.expectCalls('get', 1);
-  },
-);
+    expect(gets.at(-1) === id).toBe(true);
+  };
+  await accepted();
+  const ok = await check();
+  expectStatus(ok, 200);
+  expect(JSON.parse(ok.body.toString()).results).toBe(100);
+  expectPrivate(ok.body, id, release.Title, ip);
+
+  count = 1;
+  port = ':80';
+  id = 'x+'.repeat(1024);
+  await accepted();
+  expect(gets).toHaveLength(2);
+
+  id = 'secret-id-'.padEnd(2049, 'x');
+  const rejected = await search();
+  expectError(rejected, 502, 900);
+  expectPrivate(rejected.body, '2048', 'secret-id-');
+  const tooLong = await check();
+  expectStatus(tooLong, 502, '2048');
+  expectPrivate(tooLong.body, 'secret-id-', release.Title, ip);
+  port = ':81';
+  id = 'private-reference';
+  expectError(await search(), 502, 900);
+  const wrongPort = await check();
+  expectStatus(wrongPort, 502, 'endpoint');
+  expectPrivate(wrongPort.body, id, release.Title, ip);
+  expect(gets).toHaveLength(2);
+  await expect
+    .poll(() => a.logs().includes('result 1: invalid download reference: download ID exceeds 2048'))
+    .toBe(true);
+  await expect.poll(() => a.logs().includes('result 1: download endpoint')).toBe(true);
+  expectPrivate(a.logs(), 'secret-id-', id, release.Title, ip);
+});
