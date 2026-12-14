@@ -7,6 +7,7 @@ import { parseCLI, type TestProject } from 'vitest/node';
 declare module 'vitest' {
   export interface ProvidedContext {
     runDir: string;
+    counters: string;
   }
 }
 
@@ -27,7 +28,7 @@ export default function setup(project: TestProject) {
   if (process.argv[2] === 'list') return;
   const { filter, options } = parseCLI(['vitest', ...process.argv.slice(2)]);
   const dir = mkdtempSync(join(tmpdir(), 'indexmesh-e2e-'));
-  const counters = join(dir, 'counters');
+  const counters = process.env.INDEXMESH_COVERAGE_DIR || join(dir, 'counters');
   // Use Vitest's parsed selectors; reporter, worker and shuffle options don't narrow the suite.
   const { testNamePattern, tagsFilter, shard, changed, related, watch } = project.vitest.config;
   const full = !(
@@ -59,6 +60,7 @@ export default function setup(project: TestProject) {
     );
     go('build', '-o', join(dir, 'bridge'), './testdata/bridge');
     project.provide('runDir', dir);
+    project.provide('counters', counters);
   } catch (error) {
     cleanup();
     throw error;

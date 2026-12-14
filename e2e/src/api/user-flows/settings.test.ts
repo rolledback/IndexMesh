@@ -5,8 +5,18 @@ import { expect, test } from 'vitest';
 import { expectPrivate, expectStatus } from '../../helpers/assertions';
 import { saved } from '../../helpers/api-client';
 import { listen, raw } from '../../helpers/http';
-import { instance, udpPort } from '../../helpers/server';
+import { instance, launch, udpPort } from '../../helpers/server';
 import { tunnelServer } from '../../helpers/wireguard';
+
+test('the container health check succeeds only on a responding administration listener', async () => {
+  const server = await instance();
+  const check = (url: string) =>
+    launch('indexmesh', ['-healthcheck', '-listen', new URL(url).host]).wait(6000);
+  expect(await check(server.admin)).toEqual({ code: 0, signal: null });
+  expect(await check(server.local)).toEqual({ code: 1, signal: null });
+  await server.stop();
+  expect(await check(server.admin)).toEqual({ code: 1, signal: null });
+});
 
 test('two running installations serve the settings site and assets across a restart', async () => {
   const a = await instance();

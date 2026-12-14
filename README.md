@@ -35,7 +35,32 @@ Flag paths are relative to `backend/`. `-static` selects the site directory. `-w
 
 ## Docker
 
-From the repository root, create or reuse the named volume and start with Docker Compose:
+### Run a published image
+
+After the first release, use `ghcr.io/rolledback/indexmesh:latest` or pin an exact version such as `:0.0.1` (no `v`). For a private package, sign in to `ghcr.io` with an account that has package read access. No checkout or local build is required. Save this as `compose.yaml`:
+
+```yaml
+services:
+  indexmesh:
+    image: ghcr.io/rolledback/indexmesh:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9697:9697"
+      - "51820:51820/udp"
+    volumes:
+      - indexmesh-config:/config
+
+volumes:
+  indexmesh-config:
+    external: true
+```
+
+Run `docker volume create indexmesh-config` once, then `docker compose up -d`. To update, run `docker compose pull` followed by `docker compose up -d`. The image runs its own `/health` check on the local administration listener.
+
+### Build from source
+
+The repository's `compose.yaml` builds locally. From the repository root:
 
 ```sh
 docker volume create indexmesh-config
@@ -78,3 +103,11 @@ make test
 The [server tests](e2e/README.md) exercise real WireGuard tunnels with mock Prowlarr and indexer services, not a live Prowlarr release. Open `coverage/backend.html` for line-level results.
 
 For browser testing, run `npm --prefix e2e exec -- playwright install chromium` once. `make test-browser` runs the Settings tests used in GitHub Actions. `make test-gameplay` runs the timing-dependent controls and adventure tests separately, outside CI.
+
+## CI and releases
+
+Pull requests run the relevant **Backend CI**, **Frontend CI** and **E2E Tests** workflows based on changed paths. **Full CI** runs all three on every push to `main`, then reports unit, end-to-end and combined Go coverage without a percentage gate. The E2E workflow also builds the Docker image without publishing it. Run `bash backend/scripts/check-dead-code.sh` locally for the backend dead-code check.
+
+Publishing is manual. After CI passes, select **Actions → Build and Release Docker Image → Run workflow** on `main`. One version is calculated from commit subjects since the previous `vX.Y.Z` tag: `(MAJOR)` takes precedence over `(MINOR)`, otherwise the patch increments. The first ordinary release is `v0.0.1`.
+
+The workflow pushes one Linux amd64/arm64 image to GHCR with `X.Y.Z`, `X.Y`, `X`, `sha-<short SHA>` and, on the default branch only, `latest`. It then creates the Git tag and matching GitHub release with a linked list of commits since the previous version, or the entire history on the first release. It uses GitHub Actions' built-in token. Publishing does not restart running installations.

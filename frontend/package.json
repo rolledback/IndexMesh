@@ -6,15 +6,22 @@
     "node": ">=24"
   },
   "scripts": {
+    "format": "prettier --write src app.js index.html styles.css package.json tsconfig.json",
+    "format:check": "prettier --check src app.js index.html styles.css package.json tsconfig.json",
     "bundle": "esbuild src/portal.ts src/game.ts --bundle --external:./game.js --target=es2022 --format=esm --legal-comments=eof",
     "build": "tsc && npm run bundle -- --outdir=dist --minify --define:DEVELOPMENT=false",
     "debug": "tsc && npm run bundle -- --outdir=dist/debug --define:DEVELOPMENT=true"
+  },
+  "prettier": {
+    "printWidth": 110,
+    "singleQuote": true
   },
   "dependencies": {
     "@babylonjs/core": "9.39.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "prettier": "3.10.2",
     "typescript": "6.0.3"
   }
 }

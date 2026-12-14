@@ -1,0 +1,67 @@
+name: Full CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    uses: ./.github/workflows/backend.yml
+  frontend:
+    uses: ./.github/workflows/frontend.yml
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+
+  coverage:
+    needs: [backend, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend-coverage
+          path: coverage/unit
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-coverage
+          path: coverage/e2e
+      - name: Report unit, end-to-end and combined backend coverage
+        shell: bash
+        run: |
+          e2e=coverage/e2e/api,coverage/e2e/browser
+          combined=$e2e
+          {
+            echo '### Backend unit tests'
+            echo '```'
+            if compgen -G 'coverage/unit/covcounters.*' > /dev/null; then
+              go tool covdata percent -i=coverage/unit
+              combined="coverage/unit,$e2e"
+            else
+              echo 'No Go unit tests contributed coverage.'
+            fi
+            echo '```'
+            echo '### End-to-end tests (API and Settings browser)'
+            echo '```'
+            go tool covdata percent -i="$e2e"
+            echo '```'
+            echo '### Combined backend coverage'
+            echo '```'
+            go tool covdata percent -i="$combined"
+            go tool covdata textfmt -i="$combined" -o=coverage/combined.coverprofile
+            go -C backend tool cover -func=../coverage/combined.coverprofile | tail -1
+            echo '```'
+          } > coverage/summary.md
+          tee -a "$GITHUB_STEP_SUMMARY" < coverage/summary.md
+          go -C backend tool cover -html=../coverage/combined.coverprofile -o=../coverage/combined.html
+      - uses: actions/upload-artifact@v7
+        with:
+          name: combined-coverage
+          path: coverage/
+          retention-days: 7

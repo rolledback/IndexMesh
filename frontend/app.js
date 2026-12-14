@@ -1,6 +1,6 @@
 import { mountPortal } from './portal.js';
 
-const byId = id => document.getElementById(id);
+const byId = (id) => document.getElementById(id);
 const dialog = byId('editor');
 const form = byId('peer-form');
 const peerInputs = byId('peer-inputs');
@@ -11,7 +11,7 @@ async function api(path, method = 'GET', data) {
   const response = await fetch('/admin/' + path, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
+    body: JSON.stringify(data),
   });
   if (!response.headers.get('Content-Type')?.includes('application/json')) {
     throw new Error(`Request failed (${response.status}). Use the local settings address.`);
@@ -48,7 +48,7 @@ async function run(work) {
   }
 }
 
-dialog.oncancel = event => {
+dialog.oncancel = (event) => {
   if (peerInputs.disabled) event.preventDefault();
 };
 
@@ -88,24 +88,41 @@ function connectionTest(peer, result) {
   return test;
 }
 
-const text = value => typeof value === 'string' && value.length > 0;
+const text = (value) => typeof value === 'string' && value.length > 0;
 const list = (values, valid) => values === null || (Array.isArray(values) && values.every(valid));
 
 function connection(value) {
-  return text(value?.publicKey) && text(value.tunnelAddress) && Number.isInteger(value.appPort) &&
-    Number.isInteger(value.wireguardPort) && typeof value.reachable === 'boolean';
+  return (
+    text(value?.publicKey) &&
+    text(value.tunnelAddress) &&
+    Number.isInteger(value.appPort) &&
+    Number.isInteger(value.wireguardPort) &&
+    typeof value.reachable === 'boolean'
+  );
 }
 
 function validPeer(peer) {
-  return connection(peer) && text(peer.name) && typeof peer.enabled === 'boolean' &&
-    typeof peer.host === 'string' && list(peer.indexers, Number.isInteger) && list(peer.forward, text);
+  return (
+    connection(peer) &&
+    text(peer.name) &&
+    typeof peer.enabled === 'boolean' &&
+    typeof peer.host === 'string' &&
+    list(peer.indexers, Number.isInteger) &&
+    list(peer.forward, text)
+  );
 }
 
 function render(next) {
-  if (!connection(next) || !text(next.revision) || !text(next.newznabPort) ||
-      typeof next.prowlarrUrl !== 'string' || typeof next.hasProwlarrKey !== 'boolean' ||
-      !list(next.indexers, s => Number.isInteger(s?.id) && text(s.name)) ||
-      !Array.isArray(next.peers) || !next.peers.every(validPeer)) {
+  if (
+    !connection(next) ||
+    !text(next.revision) ||
+    !text(next.newznabPort) ||
+    typeof next.prowlarrUrl !== 'string' ||
+    typeof next.hasProwlarrKey !== 'boolean' ||
+    !list(next.indexers, (s) => Number.isInteger(s?.id) && text(s.name)) ||
+    !Array.isArray(next.peers) ||
+    !next.peers.every(validPeer)
+  ) {
     throw new Error('Invalid settings response. Check the local settings address.');
   }
   state = next;
@@ -116,13 +133,16 @@ function render(next) {
   byId('reachable').checked = state.reachable;
   byId('base').value = `http://${location.hostname}:${state.newznabPort}`;
   byId('key-state').textContent = state.hasProwlarrKey ? '(saved)' : '(not configured)';
-  byId('prowlarr-key').placeholder = state.hasProwlarrKey ? 'Leave blank to keep the saved key' : 'From Prowlarr settings';
+  byId('prowlarr-key').placeholder = state.hasProwlarrKey
+    ? 'Leave blank to keep the saved key'
+    : 'From Prowlarr settings';
   byId('refresh').disabled = !state.hasProwlarrKey;
 
   const sources = byId('sources');
   sources.replaceChildren();
   if (!state.indexers) sources.textContent = 'Test the saved connection to load indexers.';
-  else if (!state.indexers.length) sources.textContent = 'No eligible indexers. Enable a Usenet indexer in Prowlarr.';
+  else if (!state.indexers.length)
+    sources.textContent = 'No eligible indexers. Enable a Usenet indexer in Prowlarr.';
   else for (const src of state.indexers) sources.append(element('span', `${src.name} #${src.id}`, 'badge'));
 
   const peers = byId('peers');
@@ -131,21 +151,34 @@ function render(next) {
   state.peers.forEach((peer, index) => {
     const row = element('div', '', 'row peer');
     const info = element('div', '');
-    info.append(element('strong', peer.name), element('span', peer.enabled ? 'Enabled' : 'Disabled', 'badge'));
-    info.append(element('p', `${peer.tunnelAddress}:${peer.appPort} · ${peer.indexers?.length || 0} indexers · ${peer.forward?.length || 0} downstream peers`));
+    info.append(
+      element('strong', peer.name),
+      element('span', peer.enabled ? 'Enabled' : 'Disabled', 'badge'),
+    );
+    info.append(
+      element(
+        'p',
+        `${peer.tunnelAddress}:${peer.appPort} · ${peer.indexers?.length || 0} indexers · ${peer.forward?.length || 0} downstream peers`,
+      ),
+    );
     const result = element('output', '');
     info.append(result);
     const actions = element('div', '', 'actions');
     actions.append(
       connectionTest(peer, result),
       button('Edit', () => edit(index)),
-      button(peer.enabled ? 'Disable' : 'Enable', () => run(() =>
-        savePeers(state.peers.with(index, { ...peer, enabled: !peer.enabled })))),
-      button('Remove', () => {
-        if (confirm(`Remove ${peer.name} and its sharing permissions immediately?`)) {
-          run(() => savePeers(state.peers.filter((_, i) => i !== index)));
-        }
-      }, 'danger')
+      button(peer.enabled ? 'Disable' : 'Enable', () =>
+        run(() => savePeers(state.peers.with(index, { ...peer, enabled: !peer.enabled }))),
+      ),
+      button(
+        'Remove',
+        () => {
+          if (confirm(`Remove ${peer.name} and its sharing permissions immediately?`)) {
+            run(() => savePeers(state.peers.filter((_, i) => i !== index)));
+          }
+        },
+        'danger',
+      ),
     );
     row.append(info, actions);
     peers.append(row);
@@ -153,12 +186,16 @@ function render(next) {
   byId('settings').hidden = false;
 }
 
-byId('connection').onsubmit = event => {
+byId('connection').onsubmit = (event) => {
   event.preventDefault();
   const url = byId('url').value.trim().replace(/\/+$/, '');
   const key = byId('prowlarr-key').value.trim();
-  if (state.prowlarrUrl && state.prowlarrUrl !== url &&
-      !confirm('Changing Prowlarr removes all indexer grants and requires a new key. Continue?')) return;
+  if (
+    state.prowlarrUrl &&
+    state.prowlarrUrl !== url &&
+    !confirm('Changing Prowlarr removes all indexer grants and requires a new key. Continue?')
+  )
+    return;
   run(async () => {
     render(await api('prowlarr', 'PUT', { url, key, revision: state.revision }));
     byId('url').value = state.prowlarrUrl;
@@ -171,11 +208,12 @@ function hasChanges() {
   return !!state && (byId('url').value !== state.prowlarrUrl || !!byId('prowlarr-key').value);
 }
 
-byId('refresh').onclick = () => run(async () => {
-  if (hasChanges()) throw new Error('Save the connection changes before testing.');
-  render(await api('refresh', 'POST'));
-  return 'Connected to Prowlarr. Indexers refreshed; unavailable grants removed.';
-});
+byId('refresh').onclick = () =>
+  run(async () => {
+    if (hasChanges()) throw new Error('Save the connection changes before testing.');
+    render(await api('refresh', 'POST'));
+    return 'Connected to Prowlarr. Indexers refreshed; unavailable grants removed.';
+  });
 
 function showKey(key) {
   byId('local-key').value = key;
@@ -188,11 +226,12 @@ async function requestKey(action) {
   return result.key;
 }
 
-byId('reveal').onclick = () => run(async () => {
-  const key = byId('local-key').value ? '' : await requestKey('reveal');
-  showKey(key);
-  return key ? 'Use this key only in your own Prowlarr.' : 'Key hidden.';
-});
+byId('reveal').onclick = () =>
+  run(async () => {
+    const key = byId('local-key').value ? '' : await requestKey('reveal');
+    showKey(key);
+    return key ? 'Use this key only in your own Prowlarr.' : 'Key hidden.';
+  });
 
 byId('rotate').onclick = () => {
   if (!confirm('Invalidate the current IndexMesh key and all existing local download links?')) return;
@@ -244,28 +283,36 @@ function edit(index) {
   fields.reachable.checked = peer.reachable;
   fields.enabled.checked = peer.enabled;
   toggleEndpoint();
-  const sources = state.indexers?.map(s => [s.id, `${s.name} #${s.id}`]) ||
-    (peer.indexers || []).map(id => [id, `Saved indexer #${id}`]);
+  const sources =
+    state.indexers?.map((s) => [s.id, `${s.name} #${s.id}`]) ||
+    (peer.indexers || []).map((id) => [id, `Saved indexer #${id}`]);
   choices('indexers', sources, peer.indexers, 'Refresh Prowlarr to see available indexers.');
-  const peers = state.peers.filter((_, i) => i !== index).map(p => [p.publicKey, `${p.name} (${p.tunnelAddress})`]);
+  const peers = state.peers
+    .filter((_, i) => i !== index)
+    .map((p) => [p.publicKey, `${p.name} (${p.tunnelAddress})`]);
   choices('forward', peers, peer.forward, 'No other peers configured.');
   dialog.showModal();
   dialog.scrollTop = 0;
 }
 
-byId('reachable').onchange = event => run(() => savePeers(state.peers, event.target.checked));
+byId('reachable').onchange = (event) => run(() => savePeers(state.peers, event.target.checked));
 byId('add').onclick = () => edit(-1);
 byId('cancel').onclick = () => dialog.close();
 fields.reachable.onchange = toggleEndpoint;
-form.onsubmit = event => {
+form.onsubmit = (event) => {
   event.preventDefault();
   const data = new FormData(form);
   const peer = {
-    name: data.get('name').trim(), publicKey: data.get('publicKey').trim(),
-    tunnelAddress: data.get('tunnelAddress').trim(), appPort: Number(data.get('appPort')),
-    reachable: data.has('reachable'), enabled: data.has('enabled'),
-    host: data.get('host')?.trim() || '', wireguardPort: Number(data.get('wireguardPort')),
-    indexers: data.getAll('indexers').map(Number), forward: data.getAll('forward')
+    name: data.get('name').trim(),
+    publicKey: data.get('publicKey').trim(),
+    tunnelAddress: data.get('tunnelAddress').trim(),
+    appPort: Number(data.get('appPort')),
+    reachable: data.has('reachable'),
+    enabled: data.has('enabled'),
+    host: data.get('host')?.trim() || '',
+    wireguardPort: Number(data.get('wireguardPort')),
+    indexers: data.getAll('indexers').map(Number),
+    forward: data.getAll('forward'),
   };
   if (editing >= 0 && peer.publicKey !== state.peers[editing].publicKey) {
     if (!confirm('Replace this peer with a new identity and clear its grants?')) return;
@@ -288,5 +335,5 @@ mountPortal({
     showKey('');
     byId('connection').reset();
     byId('settings').hidden = true;
-  }
+  },
 });

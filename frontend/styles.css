@@ -1,114 +1,550 @@
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; font: .94rem/1.5 system-ui, sans-serif; color: #172c34; background: #f3f7f7; }
-h1, h2, h3, p, dl { margin: 0; }
-input, button { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: default; }
-input:focus-visible, button:focus-visible { outline: 2px solid #183b9d; outline-offset: 2px; }
-#entry { margin: 14vh auto; width: min(26rem, 92%); padding: 1.6rem; border-radius: .9rem; background: white; border: 1px solid #cfdddf; }
-header { display: flex; align-items: center; gap: .65rem; color: #00675c; }
-header span { margin-left: auto; color: #516971; font-size: .89rem; }
-h1 { font-size: 1.55rem; letter-spacing: -.05em; color: #172c34; }
-#configure { width: 100%; padding: .65rem; margin-top: 1.5rem; border: 0; border-radius: .45rem; color: white; background: #00675c; font-weight: 600; }
-#configure:hover { background: #00534a; }
-#configure:disabled { opacity: .6; }
-#entry-status:not(:empty) { margin-top: .75rem; }
-
-#game, #desktop { position: fixed; inset: 0; overflow: hidden; }
-#game { user-select: none; background: black; font: bold clamp(14px, 1.8vh, 21px)/1.4 monospace; color: white; }
-#game > * { position: absolute; pointer-events: none; }
-#game canvas { image-rendering: pixelated; }
-#game #view { inset: 0; width: 100%; height: 100%; pointer-events: auto; outline: none; cursor: crosshair; }
-#crosshair { left: 50%; top: 50%; filter: drop-shadow(0 1px 1px #0008); }
-#crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; transform: translate(-50%,-50%); width: clamp(16px, 2.6vh, 32px); height: 3px; }
-#crosshair::after { transform: translate(-50%,-50%) rotate(90deg); }
-#shutter { inset: 0; background: linear-gradient(to bottom, #080608 var(--lid), transparent calc(var(--lid) + 1.6%), transparent calc(98.4% - var(--lid)), #080608 calc(100% - var(--lid))); }
-#help, #notice, #action { text-shadow: 1px 2px #181628; text-align: center; background: #141327ba; padding: .36em .75em; }
-#messages { inset: 2% 1.5% auto; display: grid; grid-template-rows: minmax(9vh, auto) auto; align-items: start; gap: .5em; }
-#help { justify-self: start; font-size: .9em; white-space: pre-wrap; }
-#action { bottom: 18%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 96%; }
-#notice { grid-row: 2; justify-self: center; color: #fff4bf; }
-#action:empty, #notice:empty, #help:empty { display: none; }
-#game #speech { pointer-events: auto; left: 50%; transform: translateX(-50%); bottom: 4%; width: min(93%, 46em); max-height: 52%; overflow: auto; padding: .8em 1em; background: #151631f5; border: 3px solid #e5e4d5; box-shadow: 0 0 0 3px #151629, 5px 6px #1117; }
-#speaker { color: #ffda82; }
-#speech button { display: block; background: none; border: 0; padding: .35em .2em; text-align: left; width: 100%; }
-#speech #line { min-height: 3.3em; padding-left: 0; }
-#speech #line:not(:disabled)::after { content: " \25BE"; color: #ffda82; }
-#speech #choices button { margin-top: .25em; border-top: 1px solid #606080; color: #b9ecff; }
-#choices button:hover, #choices button:focus-visible { background: #324579; color: white; outline: 2px solid white; }
-#game #failure { inset: 0; display: grid; align-content: center; text-align: center; padding: 1em; background: #100d15; }
-#failure strong { font: bold clamp(20px, 5vh, 50px) monospace; color: #ffdb73; margin-bottom: .6em; }
-@media (max-height: 420px) {
-  #game #speech { bottom: 2%; max-height: 56%; width: min(96%, 46em); padding: .24em .5em; border-width: 2px; font-size: clamp(12px, 4.4vh, 14px); line-height: 1.18; }
-  #speech button { padding: .12em .15em; }
-  #speech #line { min-height: 0; }
-  #speech #choices button { margin-top: 0; }
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  font:
+    0.94rem/1.5 system-ui,
+    sans-serif;
+  color: #172c34;
+  background: #f3f7f7;
+}
+h1,
+h2,
+h3,
+p,
+dl {
+  margin: 0;
+}
+input,
+button {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid #183b9d;
+  outline-offset: 2px;
+}
+#entry {
+  margin: 14vh auto;
+  width: min(26rem, 92%);
+  padding: 1.6rem;
+  border-radius: 0.9rem;
+  background: white;
+  border: 1px solid #cfdddf;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: #00675c;
+}
+header span {
+  margin-left: auto;
+  color: #516971;
+  font-size: 0.89rem;
+}
+h1 {
+  font-size: 1.55rem;
+  letter-spacing: -0.05em;
+  color: #172c34;
+}
+#configure {
+  width: 100%;
+  padding: 0.65rem;
+  margin-top: 1.5rem;
+  border: 0;
+  border-radius: 0.45rem;
+  color: white;
+  background: #00675c;
+  font-weight: 600;
+}
+#configure:hover {
+  background: #00534a;
+}
+#configure:disabled {
+  opacity: 0.6;
+}
+#entry-status:not(:empty) {
+  margin-top: 0.75rem;
 }
 
-#desktop, dialog { font: 14px/1.4 Tahoma, "MS Sans Serif", Arial, sans-serif; color: #101010; }
-#desktop { background: #008080; }
-#launch { margin: 1.2rem; padding: .35rem; color: white; background: transparent; border: 0; text-shadow: 1px 1px #000; }
-#launch svg { display: block; margin: 0 auto 3px; }
-#launch:hover, #launch:focus-visible { outline: 1px dotted white; background: #000080; }
-#program, dialog, #taskbar, #desktop button:not(#launch), dialog button {
+#game,
+#desktop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+#game {
+  user-select: none;
+  background: black;
+  font: bold clamp(14px, 1.8vh, 21px)/1.4 monospace;
+  color: white;
+}
+#game > * {
+  position: absolute;
+  pointer-events: none;
+}
+#game canvas {
+  image-rendering: pixelated;
+}
+#game #view {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  outline: none;
+  cursor: crosshair;
+}
+#crosshair {
+  left: 50%;
+  top: 50%;
+  filter: drop-shadow(0 1px 1px #0008);
+}
+#crosshair::before,
+#crosshair::after {
+  content: '';
+  position: absolute;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  width: clamp(16px, 2.6vh, 32px);
+  height: 3px;
+}
+#crosshair::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+#shutter {
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    #080608 var(--lid),
+    transparent calc(var(--lid) + 1.6%),
+    transparent calc(98.4% - var(--lid)),
+    #080608 calc(100% - var(--lid))
+  );
+}
+#help,
+#notice,
+#action {
+  text-shadow: 1px 2px #181628;
+  text-align: center;
+  background: #141327ba;
+  padding: 0.36em 0.75em;
+}
+#messages {
+  inset: 2% 1.5% auto;
+  display: grid;
+  grid-template-rows: minmax(9vh, auto) auto;
+  align-items: start;
+  gap: 0.5em;
+}
+#help {
+  justify-self: start;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+#action {
+  bottom: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 96%;
+}
+#notice {
+  grid-row: 2;
+  justify-self: center;
+  color: #fff4bf;
+}
+#action:empty,
+#notice:empty,
+#help:empty {
+  display: none;
+}
+#game #speech {
+  pointer-events: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 4%;
+  width: min(93%, 46em);
+  max-height: 52%;
+  overflow: auto;
+  padding: 0.8em 1em;
+  background: #151631f5;
+  border: 3px solid #e5e4d5;
+  box-shadow:
+    0 0 0 3px #151629,
+    5px 6px #1117;
+}
+#speaker {
+  color: #ffda82;
+}
+#speech button {
+  display: block;
+  background: none;
+  border: 0;
+  padding: 0.35em 0.2em;
+  text-align: left;
+  width: 100%;
+}
+#speech #line {
+  min-height: 3.3em;
+  padding-left: 0;
+}
+#speech #line:not(:disabled)::after {
+  content: ' \25BE';
+  color: #ffda82;
+}
+#speech #choices button {
+  margin-top: 0.25em;
+  border-top: 1px solid #606080;
+  color: #b9ecff;
+}
+#choices button:hover,
+#choices button:focus-visible {
+  background: #324579;
+  color: white;
+  outline: 2px solid white;
+}
+#game #failure {
+  inset: 0;
+  display: grid;
+  align-content: center;
+  text-align: center;
+  padding: 1em;
+  background: #100d15;
+}
+#failure strong {
+  font: bold clamp(20px, 5vh, 50px) monospace;
+  color: #ffdb73;
+  margin-bottom: 0.6em;
+}
+@media (max-height: 420px) {
+  #game #speech {
+    bottom: 2%;
+    max-height: 56%;
+    width: min(96%, 46em);
+    padding: 0.24em 0.5em;
+    border-width: 2px;
+    font-size: clamp(12px, 4.4vh, 14px);
+    line-height: 1.18;
+  }
+  #speech button {
+    padding: 0.12em 0.15em;
+  }
+  #speech #line {
+    min-height: 0;
+  }
+  #speech #choices button {
+    margin-top: 0;
+  }
+}
+
+#desktop,
+dialog {
+  font:
+    14px/1.4 Tahoma,
+    'MS Sans Serif',
+    Arial,
+    sans-serif;
+  color: #101010;
+}
+#desktop {
+  background: #008080;
+}
+#launch {
+  margin: 1.2rem;
+  padding: 0.35rem;
+  color: white;
+  background: transparent;
+  border: 0;
+  text-shadow: 1px 1px #000;
+}
+#launch svg {
+  display: block;
+  margin: 0 auto 3px;
+}
+#launch:hover,
+#launch:focus-visible {
+  outline: 1px dotted white;
+  background: #000080;
+}
+#program,
+dialog,
+#taskbar,
+#desktop button:not(#launch),
+dialog button {
   background: #c8c8c8;
   border: 0;
-  box-shadow: inset 1px 1px #fff, inset -1px -1px #111, inset 2px 2px #e8e8e8, inset -2px -2px #888;
+  box-shadow:
+    inset 1px 1px #fff,
+    inset -1px -1px #111,
+    inset 2px 2px #e8e8e8,
+    inset -2px -2px #888;
 }
-#program { position: absolute; inset: 4% 4% calc(4% + 40px) max(7rem, 4%); margin: auto; max-width: 66rem; display: flex; flex-direction: column; padding: 4px; }
-#program.maximized { inset: 0 0 40px; max-width: none; }
-.titlebar { display: flex; align-items: center; padding: 4px; gap: 3px; background: linear-gradient(to right, #000078, #0963aa); }
-#title { margin-right: auto; color: white; padding-left: .25rem; }
-#desktop button:not(#launch), dialog button { min-height: 29px; min-width: 5rem; padding: 4px 12px; }
-#desktop .titlebar button:not(#launch) { padding: 1px; min-height: 22px; min-width: 24px; line-height: 1; font-size: 17px; font-weight: bold; }
-#desktop button:not(#launch):active, dialog button:active, #taskbar time, #status, #desktop #task[aria-pressed=true] {
-  box-shadow: inset 1px 1px #777, inset -1px -1px white, inset 2px 2px #444, inset -2px -2px #eee;
+#program {
+  position: absolute;
+  inset: 4% 4% calc(4% + 40px) max(7rem, 4%);
+  margin: auto;
+  max-width: 66rem;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
 }
-#desktop button:disabled, dialog button:disabled { color: #666; text-shadow: 1px 1px white; }
-#desktop .primary, dialog .primary { font-weight: bold; }
-#taskbar { display: flex; align-items: center; gap: .35rem; position: absolute; bottom: 0; width: 100%; height: 40px; padding: .25rem .45rem; }
-#taskbar strong { margin: 0 .5rem 0 .15rem; padding-right: .65rem; border-right: 2px groove white; }
-#taskbar #sound { margin-left: auto; min-width: 3.8rem; }
-#taskbar #task { width: min(28%, 12rem); text-align: left; }
-#taskbar time { padding: .25rem .6rem; white-space: nowrap; }
-#window-body { overflow: auto; padding: 0 1rem 1rem; }
-#status { position: sticky; z-index: 1; top: 0; padding: .55rem .8rem; background: #e8e8e8; margin: .75rem 0; }
-#open-error { padding: .5rem; }
-#status, #open-error, #peer-error { overflow-wrap: anywhere; }
-#entry-status, #open-error, #status.error, #peer-error, .peer .error, .danger { color: #921410; }
-.columns, .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
-.pair { grid-template-columns: 2fr 1fr; }
-.row, .actions, .list, .check { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-section { min-width: 0; padding: .8rem 1rem 1rem; border: 2px groove white; margin-top: .85rem; }
-h2 { color: #000071; font-size: 1rem; }
-h3 { margin: 1rem 0 .4rem; font-size: .9rem; }
-#desktop p, dialog p { margin-top: .4rem; }
-dl { display: grid; gap: .35rem .7rem; grid-template-columns: auto 1fr; margin: 1rem 0; }
-dd { margin: 0; overflow-wrap: anywhere; }
-label { display: block; margin-top: .8rem; }
-input:not([type=checkbox]) { display: block; width: 100%; padding: .32rem .4rem; margin-top: .2rem; background: white; border: 2px inset #eee; }
-input[readonly] { background: #efefef; }
-input[type=checkbox] { accent-color: #000080; margin: 0; width: 1rem; height: 1rem; }
-.mono, dd { font: .82rem/1.45 monospace; }
-.actions { margin-top: .85rem; }
-.row { justify-content: space-between; }
-.row .actions, .list .check { margin-top: 0; }
-.peer { border-top: 2px groove white; padding-top: .8rem; margin-top: .8rem; overflow-wrap: anywhere; }
-.peer strong { margin-right: .65rem; }
-.peer .connected { color: #005326; }
-.badge { display: inline-block; padding: .1rem .4rem; background: #eee; font-size: .83rem; overflow-wrap: anywhere; }
-dialog { width: min(34rem, 95%); padding: 1rem; }
-dialog fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
-dialog h2 { color: white; background: #000078; padding: .2rem .5rem; }
-dialog::backdrop { background: #11132a55; }
+#program.maximized {
+  inset: 0 0 40px;
+  max-width: none;
+}
+.titlebar {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  gap: 3px;
+  background: linear-gradient(to right, #000078, #0963aa);
+}
+#title {
+  margin-right: auto;
+  color: white;
+  padding-left: 0.25rem;
+}
+#desktop button:not(#launch),
+dialog button {
+  min-height: 29px;
+  min-width: 5rem;
+  padding: 4px 12px;
+}
+#desktop .titlebar button:not(#launch) {
+  padding: 1px;
+  min-height: 22px;
+  min-width: 24px;
+  line-height: 1;
+  font-size: 17px;
+  font-weight: bold;
+}
+#desktop button:not(#launch):active,
+dialog button:active,
+#taskbar time,
+#status,
+#desktop #task[aria-pressed='true'] {
+  box-shadow:
+    inset 1px 1px #777,
+    inset -1px -1px white,
+    inset 2px 2px #444,
+    inset -2px -2px #eee;
+}
+#desktop button:disabled,
+dialog button:disabled {
+  color: #666;
+  text-shadow: 1px 1px white;
+}
+#desktop .primary,
+dialog .primary {
+  font-weight: bold;
+}
+#taskbar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 40px;
+  padding: 0.25rem 0.45rem;
+}
+#taskbar strong {
+  margin: 0 0.5rem 0 0.15rem;
+  padding-right: 0.65rem;
+  border-right: 2px groove white;
+}
+#taskbar #sound {
+  margin-left: auto;
+  min-width: 3.8rem;
+}
+#taskbar #task {
+  width: min(28%, 12rem);
+  text-align: left;
+}
+#taskbar time {
+  padding: 0.25rem 0.6rem;
+  white-space: nowrap;
+}
+#window-body {
+  overflow: auto;
+  padding: 0 1rem 1rem;
+}
+#status {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0.55rem 0.8rem;
+  background: #e8e8e8;
+  margin: 0.75rem 0;
+}
+#open-error {
+  padding: 0.5rem;
+}
+#status,
+#open-error,
+#peer-error {
+  overflow-wrap: anywhere;
+}
+#entry-status,
+#open-error,
+#status.error,
+#peer-error,
+.peer .error,
+.danger {
+  color: #921410;
+}
+.columns,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1rem;
+}
+.pair {
+  grid-template-columns: 2fr 1fr;
+}
+.row,
+.actions,
+.list,
+.check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+section {
+  min-width: 0;
+  padding: 0.8rem 1rem 1rem;
+  border: 2px groove white;
+  margin-top: 0.85rem;
+}
+h2 {
+  color: #000071;
+  font-size: 1rem;
+}
+h3 {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.9rem;
+}
+#desktop p,
+dialog p {
+  margin-top: 0.4rem;
+}
+dl {
+  display: grid;
+  gap: 0.35rem 0.7rem;
+  grid-template-columns: auto 1fr;
+  margin: 1rem 0;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+label {
+  display: block;
+  margin-top: 0.8rem;
+}
+input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  padding: 0.32rem 0.4rem;
+  margin-top: 0.2rem;
+  background: white;
+  border: 2px inset #eee;
+}
+input[readonly] {
+  background: #efefef;
+}
+input[type='checkbox'] {
+  accent-color: #000080;
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+}
+.mono,
+dd {
+  font: 0.82rem/1.45 monospace;
+}
+.actions {
+  margin-top: 0.85rem;
+}
+.row {
+  justify-content: space-between;
+}
+.row .actions,
+.list .check {
+  margin-top: 0;
+}
+.peer {
+  border-top: 2px groove white;
+  padding-top: 0.8rem;
+  margin-top: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.peer strong {
+  margin-right: 0.65rem;
+}
+.peer .connected {
+  color: #005326;
+}
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  background: #eee;
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+}
+dialog {
+  width: min(34rem, 95%);
+  padding: 1rem;
+}
+dialog fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+dialog h2 {
+  color: white;
+  background: #000078;
+  padding: 0.2rem 0.5rem;
+}
+dialog::backdrop {
+  background: #11132a55;
+}
 @media (max-width: 52rem) {
-  #program { inset: 0 0 40px; }
-  #window-body, section, dialog { padding: .65rem; }
-  .columns, .pair { grid-template-columns: minmax(0, 1fr); }
-  #taskbar { gap: .1rem; }
-  #taskbar strong { margin: 0; }
+  #program {
+    inset: 0 0 40px;
+  }
+  #window-body,
+  section,
+  dialog {
+    padding: 0.65rem;
+  }
+  .columns,
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #taskbar {
+    gap: 0.1rem;
+  }
+  #taskbar strong {
+    margin: 0;
+  }
 }
 @media (max-width: 23rem) {
-  #taskbar strong { display: none; }
+  #taskbar strong {
+    display: none;
+  }
 }

@@ -22,6 +22,8 @@ Vitest builds IndexMesh once and runs isolated installations over real userspace
 
 Full runs report backend statement coverage by package and overall, with no minimum percentage. The repository's `coverage/` directory contains `summary.md`, `backend.html` and `backend.coverprofile`. For function totals, run `go -C ../backend tool cover -func=../coverage/backend.coverprofile`. Filtered runs and test listing leave these reports untouched.
 
+CI keeps API and Settings browser counters separately for the combined coverage report. The standalone server report remains API-only.
+
 ## Browser and gameplay
 
 After `npm ci` in `e2e/`, run `npm exec -- playwright install chromium`. Both commands below build the production frontend and run Playwright against temporary installations. Run them from the repository root.

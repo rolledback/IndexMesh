@@ -47,7 +47,7 @@ function diagnostics(log: string) {
 export function launch(name: 'indexmesh' | 'bridge', args: string[]) {
   const dir = inject('runDir');
   const child = spawn(join(dir, name), args, {
-    env: name === 'indexmesh' ? { ...process.env, GOCOVERDIR: join(dir, 'counters') } : process.env,
+    env: name === 'indexmesh' ? { ...process.env, GOCOVERDIR: inject('counters') } : process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';

@@ -1,15 +1,25 @@
-name: Server
+name: E2E Tests
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'e2e/**'
+      - 'Makefile'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.yaml'
+      - '.github/workflows/e2e.yml'
+      - '.github/workflows/full-ci.yml'
+      - '.github/workflows/docker-release.yml'
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  server:
+  e2e:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,25 +40,30 @@ jobs:
           npm ci
           npm run typecheck
           npm run format:check
-      - name: Check Go formatting and vet
-        run: |
-          files=$(gofmt -l backend)
-          if [ -n "$files" ]; then printf 'Run gofmt on:\n%s\n' "$files"; exit 1; fi
-          go -C backend vet ./... ./testdata/bridge
       - name: Run server end-to-end tests
+        env:
+          INDEXMESH_COVERAGE_DIR: ${{ github.workspace }}/coverage/api
         run: make test
       - name: Run Settings browser tests
+        env:
+          INDEXMESH_COVERAGE_DIR: ${{ github.workspace }}/coverage/browser
         run: |
           npm --prefix e2e exec -- playwright install --with-deps --only-shell chromium
           make test-browser
-      - name: Build IndexMesh image
-        run: docker compose build indexmesh
-      - name: Summarize backend coverage
+      - name: Summarize server coverage
         if: always() && hashFiles('coverage/summary.md') != ''
         run: cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: backend-end-to-end-coverage
+          name: e2e-coverage
           path: coverage/
-          if-no-files-found: ignore
+          retention-days: 1
+          if-no-files-found: warn
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build IndexMesh image without publishing
+        run: docker compose build indexmesh

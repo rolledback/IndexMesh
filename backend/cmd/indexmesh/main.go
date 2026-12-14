@@ -30,6 +30,7 @@ func run() error {
 	configDir := flag.String("config", "config", "persistent directory")
 	staticDir := flag.String("static", "frontend", "settings website directory")
 	admin := flag.String("listen", "127.0.0.1:8080", "trusted administration address")
+	healthcheck := flag.Bool("healthcheck", false, "check the local administration listener and exit")
 	apiAddr := flag.String("newznab", "127.0.0.1:9697", "local Prowlarr listener")
 	udp := flag.Int("wireguard-port", 0, "override saved WireGuard UDP port (initially 51820)")
 	app := flag.Int("app-port", 0, "override saved peer application port (initially 9698)")
@@ -37,6 +38,18 @@ func run() error {
 	timeout := flag.Duration("timeout", 15*time.Second, "upstream HTTP timeout")
 	lifetime := flag.Duration("download-ttl", 30*time.Minute, "download reference lifetime")
 	flag.Parse()
+	if *healthcheck {
+		client := http.Client{Timeout: 4 * time.Second}
+		resp, err := client.Get("http://" + *admin + "/health")
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return errors.New("health check failed: " + resp.Status)
+		}
+		return nil
+	}
 	if *timeout <= 0 || *lifetime <= 0 {
 		return errors.New("timeout and download lifetime must be positive")
 	}

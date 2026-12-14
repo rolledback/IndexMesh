@@ -1,6 +1,7 @@
 services:
   indexmesh:
     build: .
+    restart: unless-stopped
     volumes:
       - indexmesh-config:/config
     ports:

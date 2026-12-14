@@ -1,0 +1,43 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: backend/go.sum
+      - name: Check formatting and vet
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then printf 'Run gofmt on:\n%s\n' "$files"; exit 1; fi
+          go vet ./... ./testdata/bridge
+      - name: Check dead code
+        run: bash scripts/check-dead-code.sh
+      - name: Run tests with race detection and coverage
+        run: |
+          mkdir "$RUNNER_TEMP/unit-coverdata"
+          go test -v -race -coverprofile="$RUNNER_TEMP/unit-coverdata/unit.coverprofile" ./... \
+            -args -test.gocoverdir="$RUNNER_TEMP/unit-coverdata"
+      - name: Build
+        run: go build ./...
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: ${{ runner.temp }}/unit-coverdata/
+          retention-days: 1
