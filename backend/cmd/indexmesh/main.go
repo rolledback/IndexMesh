@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"log"
@@ -16,9 +17,8 @@ import (
 	"indexmesh/internal/config"
 	"indexmesh/internal/handlers"
 	"indexmesh/internal/mesh"
-	"indexmesh/internal/newznab"
 	"indexmesh/internal/prowlarr"
-	"indexmesh/internal/wireguard"
+	"indexmesh/internal/transport"
 )
 
 func main() {
@@ -33,10 +33,9 @@ func run() error {
 	admin := flag.String("listen", "127.0.0.1:8080", "trusted administration address")
 	healthcheck := flag.Bool("healthcheck", false, "check the local administration listener and exit")
 	apiAddr := flag.String("newznab", "127.0.0.1:9697", "local Prowlarr listener")
-	udp := flag.Int("wireguard-port", 0, "override saved WireGuard UDP port (initially 51820)")
-	app := flag.Int("app-port", 0, "override saved peer application port (initially 9698)")
-	address := flag.String("tunnel", "", "override saved private IPv4 tunnel address")
-	timeout := flag.Duration("timeout", 15*time.Second, "upstream HTTP timeout")
+	peer := flag.String("peer", "127.0.0.1:9698", "WebSocket listener behind HTTPS proxy")
+	ca := flag.String("ca", "", "PEM trust bundle for outbound WebSockets instead of system roots")
+	timeout := flag.Duration("timeout", 30*time.Second, "query timeout")
 	lifetime := flag.Duration("download-ttl", 30*time.Minute, "download reference lifetime")
 	flag.Parse()
 	if *healthcheck {
@@ -59,22 +58,22 @@ func run() error {
 		return errors.New("INDEXMESH_ADMIN_HOST must be one hostname or IP address without a scheme or port")
 	}
 
-	store, err := config.Open(*configDir, *staticDir)
+	var roots *x509.CertPool
+	if *ca != "" {
+		pem, err := os.ReadFile(*ca)
+		if err != nil {
+			return err
+		}
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return errors.New("invalid WebSocket CA bundle")
+		}
+	}
+	socket, err := net.Listen("tcp", *peer)
 	if err != nil {
 		return err
 	}
-	cfg, err := store.Startup(*udp, *app, *address)
-	if err != nil {
-		return err
-	}
-	tunnel, err := wireguard.Open(cfg.TunnelAddress, cfg.WireGuardPort, cfg.AppPort, cfg.PrivateKey)
-	if err != nil {
-		return err
-	}
-	defer tunnel.Close()
-	if err := tunnel.Configure(cfg.Reachable, cfg.Connections()); err != nil {
-		return err
-	}
+	defer socket.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -88,29 +87,23 @@ func run() error {
 		return err
 	}
 	defer website.Close()
-	if err := store.SaveStartup(cfg); err != nil {
+	store, err := config.Open(*configDir, *staticDir, transport.Profile{})
+	if err != nil {
 		return err
 	}
-	_, port, _ := net.SplitHostPort(local.Addr().String())
-	prowl := prowlarr.New(store, *timeout)
-	peers := newznab.Client(&http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, *timeout)
-			defer cancel()
-			return tunnel.DialContext(ctx, network, addr)
-		},
-	}, *timeout)
-	api := handlers.API{Store: store, Mesh: mesh.New(store, prowl, peers, *timeout, *lifetime)}
+	prowl := prowlarr.New(store, *timeout*3/4)
+	peers := transport.New(ctx, store.Get().Seed, roots)
+	api := mesh.New(store, prowl, peers, *timeout, *lifetime)
+	peers.Handle = api.Peer
 	settings := handlers.Admin{
-		Store: store, Mesh: api.Mesh, Prowlarr: prowl, Configure: tunnel.Configure,
-		StaticDir: *staticDir, NewznabPort: port, AllowedHost: adminHost,
+		Store: store, Mesh: api, Prowlarr: prowl, Network: peers,
+		StaticDir: *staticDir, AllowedHost: adminHost,
 	}
-	log.Printf("settings: http://%s; Newznab: http://%s/indexmesh/api; WireGuard: UDP %d", website.Addr(), local.Addr(), cfg.WireGuardPort)
+	log.Printf("settings: http://%s; Newznab: http://%s; peer: http://%s", website.Addr(), local.Addr(), socket.Addr())
 	return serve(ctx, map[net.Listener]http.Handler{
-		website:         settings.Handler(),
-		local:           api.Local(),
-		tunnel.Listener: api.Peer(),
+		website: settings.Handler(),
+		local:   api,
+		socket:  peers,
 	})
 }
 

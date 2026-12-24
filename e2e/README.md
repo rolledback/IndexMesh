@@ -1,34 +1,27 @@
 # End-to-end tests
 
-Use Node.js 24 with npm and Go 1.25 or later. From `e2e/`:
+Use Node.js 24, npm, Go 1.25+, OpenSSL with `req -addext`, and Make. From the repository root:
 
 ```sh
-npm ci
-npm run typecheck
-npm run format:check
-npm test
-npm test -- --sequence.shuffle --sequence.seed 371
-npm test -- src/api/security
-npm test -- src/api/user-flows/routing.test.ts
-npm test -- -t 'incompatible peer link'
-npm exec -- vitest list --no-staticParse --json
+npm --prefix e2e ci
+npm --prefix e2e run typecheck
+npm --prefix e2e run format:check
+make test
+npm --prefix e2e exec -- playwright install chromium
+make test-browser
 ```
 
-From the repository root, `make test` runs the full API suite. Pass Vitest arguments with `make test ARGS="src/api/security/permissions.test.ts"`.
+Vitest builds the Go executable with atomic coverage across all first-party packages. Each installation gets a temporary configuration directory and ephemeral loopback ports. The tests use authenticated public HTTP APIs, a local HTTPS upgrade proxy, a temporary trust root, real WebSocket/inner TLS/Yamux connections and functional HTTP mocks. No live accounts, Docker or external indexers are required. Mock contracts are not a substitute for checking a production Prowlarr version.
 
-`src/api/security` covers request validation, listener boundaries, grants, revocation and startup or storage failures. `src/api/user-flows` covers setup, discovery, search, downloads and recovery. Shared clients, fixtures, process controls, topologies and HTTP mocks live in `src/helpers`.
+`src/api/security` covers setup, authentication, storage and boundaries. `src/api/user-flows` exercises discovery, provisioning, search, downloads and recovery. `src/browser` drives the production UI with Playwright. Services and clients live under `src/helpers`; release fixtures are in `backend/testdata`.
 
-Vitest builds IndexMesh once and runs isolated installations over real userspace WireGuard. The catalog and NZB files live in `backend/testdata`. The separate `backend/testdata/bridge` executable only carries TCP bytes between loopback and test tunnels. No Docker, live services or browser are needed.
+`make test ARGS="src/api/user-flows/routing.test.ts"` runs a subset. Full runs write `summary.md`, `backend.coverprofile`, `backend.html` and Go counters under `coverage/api/` and `coverage/browser/`. `coverage/` reports their union for matching builds. Filtered runs leave full reports alone. Inspect functions with `go -C backend tool cover -func=../coverage/api/backend.coverprofile`.
 
-Full runs report backend statement coverage by package and overall, with no minimum percentage. The repository's `coverage/` directory contains `summary.md`, `backend.html` and `backend.coverprofile`. For function totals, run `go -C ../backend tool cover -func=../coverage/backend.coverprofile`. Filtered runs and test listing leave these reports untouched.
+## Interactive review
 
-CI keeps API and Settings browser counters separately for the combined coverage report. The standalone server report remains API-only.
+```sh
+make web
+npm --prefix e2e run review
+```
 
-## Browser and gameplay
-
-After `npm ci` in `e2e/`, run `npm exec -- playwright install chromium`. Both commands below build the production frontend and run Playwright against temporary installations. Run them from the repository root.
-
-- `make test-browser` runs `src/browser` in GitHub Actions and locally. It covers Settings, peer connections, saves, validation and replay.
-- `make test-gameplay` runs `src/gameplay` manually. It covers movement controls, the first visit, both retries and repeat access after a restart. The routes depend on precise input timing, so GitHub Actions does not run them.
-
-For interactive inspection, use `make debug ARGS="-config $(mktemp -d)"` from the repository root. Only this build serves the inspection bundle. During first access, `window.adventure` exposes `inspect()`, `visit(phase)`, `teleport({x, z, yaw})` and `flags({keys, coffee})`. `await window.resetTestCompletion()` uses the same reset as **Replay adventure**, then reloads. Use only a disposable configuration directory.
+The review fixture prints two temporary admin URLs. Sign into each using `temporary password`. Alice imports one Extended source from Bob, and Bob imports Alice's Basic feed. Change grants, refresh the receiving catalog and inspect Prowlarr's local and imported lists. Everything stays on loopback. The fixture exits and cleans up after 10 minutes; set `INDEXMESH_REVIEW_SECONDS` to 1–1800 to adjust.

@@ -1,9 +1,8 @@
 package newznab
 
 import (
-	"bufio"
 	"bytes"
-	"errors"
+	"encoding/xml"
 	"io"
 	"mime"
 	"net/http"
@@ -36,12 +35,20 @@ func Download(resp *http.Response) (io.ReadCloser, *Failure) {
 		resp.Body.Close()
 		return nil, Upstream
 	}
-	reader := bufio.NewReader(resp.Body)
-	start, err := reader.Peek(512)
-	if len(start) == 0 || (err != nil && !errors.Is(err, io.EOF)) ||
-		bytes.Contains(start, []byte("<error")) || bytes.Contains(start, []byte("<html")) {
-		resp.Body.Close()
-		return nil, Upstream
+	var prefix bytes.Buffer
+	decoder := xml.NewDecoder(io.TeeReader(io.LimitReader(resp.Body, 64<<10), &prefix))
+	for {
+		t, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		if root, ok := t.(xml.StartElement); ok {
+			if root.Name.Local == "nzb" {
+				return stream{io.MultiReader(&prefix, resp.Body), resp.Body}, nil
+			}
+			break
+		}
 	}
-	return stream{reader, resp.Body}, nil
+	resp.Body.Close()
+	return nil, Upstream
 }

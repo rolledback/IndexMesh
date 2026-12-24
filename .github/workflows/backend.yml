@@ -26,7 +26,7 @@ jobs:
         run: |
           files=$(gofmt -l .)
           if [ -n "$files" ]; then printf 'Run gofmt on:\n%s\n' "$files"; exit 1; fi
-          go vet ./... ./testdata/bridge
+          go vet ./... ./testdata/peer
       - name: Check dead code
         run: bash scripts/check-dead-code.sh
       - name: Run tests with race detection and coverage

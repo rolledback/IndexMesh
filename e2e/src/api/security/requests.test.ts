@@ -1,181 +1,173 @@
-import { expect, onTestFinished, test, vi } from 'vitest';
-import { saved, type Peer } from '../../helpers/api-client';
-import { expectError, expectPrivate, expectStatus } from '../../helpers/assertions';
-import { catalog } from '../../helpers/fixtures';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { expect, test } from 'vitest';
+import { instance, pair, payload, peer, proxy } from '../../helpers/server';
+import { indexer } from '../../helpers/indexer';
+import { prowlarr } from '../../helpers/prowlarr';
 import { raw } from '../../helpers/http';
-import { meshEntry, prowlarr } from '../../helpers/prowlarr';
-import { installation, instance } from '../../helpers/server';
-import { tunnelClient } from '../../helpers/wireguard';
-import { elements, one, parseXml } from '../../helpers/xml';
+import { parseXml } from '../../helpers/xml';
 
-test('stale, invalid and cross-origin settings writes leave the last saved state untouched', async () => {
-  const a = await instance();
-  const b = await instance();
-  const p = b.peer('B');
-  const { revision } = await a.settings();
-  const before = await a.share(p);
-  const key = await a.key();
-  expectStatus(await a.adminCall('PUT', 'peers', { revision, reachable: true, peers: [] }), 409, 'reload');
-  expectStatus(
-    await a.adminCall('PUT', 'prowlarr', { revision, url: 'http://localhost:9696', key: 'stale' }),
-    409,
-    'reload',
+test('local credentials and paths, operation-specific parameters, bounds; invalid inputs never search', async () => {
+  const source = await indexer('aurora'),
+    left = await prowlarr(),
+    right = await prowlarr(source.entry(4, 'TV'));
+  const { a, x, feeds } = await pair(left, right);
+  x.peers[0].selected = [feeds[0].id];
+  await a.save(x);
+  const url = left.local(),
+    base = url.split('?')[0],
+    count = right.calls('discovery').length;
+  for (const suffix of ['', '?apikey=' + left.key, '?apikey=' + right.key])
+    expect((await raw(base + suffix)).status).toBe(401);
+  for (const path of [
+    base + '/',
+    base.replace('/api', '/%61pi'),
+    a.local + '/api',
+    a.local + '/indexmesh/api',
+  ])
+    expect((await raw(path + '?t=caps')).status).toBe(404);
+  for (const method of ['POST', 'HEAD', 'DELETE']) {
+    const r = await raw(url + 't=search', { method });
+    expect(r.status).toBe(405);
+    expect(r.headers.allow).toBe('GET');
+    expect(r.body.length).toBe(0);
+  }
+  expect((await raw(url + 't=search', { body: 'data', headers: { 'Content-Length': 4 } })).status).toBe(400);
+  for (const [code, queries] of [
+    ['200', ['', 't=get', 't=get&id=']],
+    ['202', ['t=book', 't=searcher']],
+    [
+      '201',
+      [
+        't=caps&indexer=',
+        't=search&indexer=' + randomUUID(),
+        't=indexers',
+        't=search&apikey=x',
+        't=search&o=json',
+        't=search&q=%xx',
+        't=get&id=' + 'x'.repeat(2049),
+        't=movie&t=tvsearch',
+        't=caps&limit=1',
+        't=get&id=x&cat=5',
+        't=search&offset=-1',
+        't=search&limit=101',
+        't=search&cat=1,,2',
+        't=search&cat=xx',
+        't=movie&ep=2',
+        't=search&year=2026',
+        't=search&minage=2147483648',
+        't=search&maxsize=9223372036854775808',
+        't=search&extended=yes',
+        't=search&foo=x',
+        't=search&q=x&q=y',
+        't=search&id=x',
+      ],
+    ],
+  ] as const) {
+    for (const q of queries) {
+      const r = await raw(url + q);
+      expect(r.status, q).toBe(400);
+      expect(parseXml(r.body).getAttribute('code'), q).toBe(code);
+    }
+  }
+  expect((await raw(url + 't=get&id=expired')).status).toBe(404);
+  expect(right.calls('discovery')).toHaveLength(count);
+  const before = source.calls('search').length;
+  const r = await raw(
+    url +
+      't=search&q=Aurora&extended=0&o=xml&cat=5000,5040&minage=2&maxage=2&minsize=104857601&maxsize=9223372036854775807',
+    { headers: { Host: 'somewhere.invalid' } },
   );
-  expectStatus(await a.adminCall('PUT', 'prowlarr', { key: 'missing-base' }), 400, 'base URL');
-  expectStatus(await a.setProwlarr(' ', 'empty-base'), 400, 'base URL');
-  expectStatus(await a.updatePeers(true, p, p), 400, 'unique');
-  expectStatus(await a.updatePeers(true, a.peer('self')), 400, 'own');
-  const invalid: [Partial<Peer>, string][] = [
-    [{ name: ' ' }, 'name'],
-    [{ publicKey: 'invalid' }, 'public key'],
-    [{ publicKey: Buffer.alloc(32).toString('base64') }, 'public key'],
-    [{ tunnelAddress: before.tunnelAddress }, 'unique private'],
-    [{ tunnelAddress: '192.0.2.1' }, 'private'],
-    [{ appPort: 0 }, 'port'],
-    [{ wireguardPort: 65536 }, 'port'],
-    [{ host: '' }, 'host'],
-    [{ host: '127.0.0.1:51820' }, 'cannot resolve'],
-    [{ reachable: false }, 'at least one'],
-    [{ forward: [p.publicKey] }, 'different'],
-    [{ indexers: [7] }, 'available'],
-  ];
-  for (const [fields, message] of invalid) {
-    expectStatus(await a.updatePeers(false, { ...p, ...fields }), 400, message);
-  }
-  for (const header of [{ Origin: 'https://other.example' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
-    expectStatus(
-      await raw(a.admin + '/admin/key/rotate', {
-        method: 'POST',
-        headers: { ...header, 'Content-Type': 'application/json' },
-      }),
-      403,
+  expect(r.body.toString()).toContain(a.local);
+  expect(r.body.toString()).not.toContain('somewhere.invalid');
+  source.expectCalls('search', before + 1);
+  expect(source.calls('search').at(-1)!.params.get('maxsize')).toBe('9223372036854775807');
+});
+
+test('invalid configuration cannot grant or persist; testing a different Prowlarr cannot leak the saved key', async () => {
+  const a = await instance(),
+    i = await indexer(),
+    real = i.entry(1, 'Real'),
+    prowl = await prowlarr(
+      real,
+      { ...real, id: 2, enabled: false },
+      { ...real, id: 3, protocol: 'torrent' },
+      { ...real, id: 4, path: '/indexmesh/api' },
+      { ...real, id: 5, path: '/indexmesh/r/api' },
+      { ...real, id: 6, url: i.url + '/indexmesh/r', path: '/api' },
     );
-  }
-  expectStatus(await raw(a.admin + '/admin/key/reveal', { method: 'POST' }), 415, 'application/json');
-  expectStatus(await a.adminCall('PUT', 'peers', { wrong: 1 }), 400, 'peer list');
-  expect(await a.settings()).toEqual(before);
-  expect((await a.key()) === key).toBe(true);
+  expect((await a.call('refresh', {})).status).toBe(400);
+  const s = await a.configure(prowl, 'wss://localhost/indexmesh');
+  expect(s.local.map((f) => f.name)).toEqual(['Real']);
+  expect(JSON.stringify(s)).not.toContain(prowl.key);
+  const other = await prowlarr();
+  const config = payload(s),
+    bob = peer(randomBytes(32).toString('base64'));
+  for (const change of [
+    { priority: 51 },
+    { priority: 0 },
+    { name: 'Old instance name' },
+    { theme: 'light' },
+    { peers: [{ ...bob, name: ' ' }] },
+    { url: other.url },
+    { base: 'http://user@localhost' },
+    { base: 'https://host:68999' },
+    { endpoint: 'ws://localhost/indexmesh' },
+    { endpoint: 'wss://host/indexmesh?bad' },
+    { endpoint: 'wss://host:70000/peers' },
+    { peers: [{ ...bob, from: 'Basic', options: { basic: { tags: 'not_allowed' } } }] },
+    { unknown: 'x' },
+    { peers: [bob, bob] },
+    { peers: [peer(s.publicKey)] },
+    { peers: [peer('invalid')] },
+    { peers: [{ ...bob, from: 'Both' }] },
+    { peers: [{ ...bob, endpoint: 'http://localhost' }] },
+    { peers: [{ ...bob, shared: [s.local[0].id] }] },
+    { peers: [{ ...bob, to: 'Basic', shared: [randomUUID()] }] },
+    { peers: [{ ...bob, from: 'Extended', selected: [randomUUID()] }] },
+    { peers: [{ ...bob, from: 'Basic', options: { basic: { priority: 51 } } }] },
+    { peers: [{ ...bob, from: 'Basic', options: { basic: { tags: 'a,b?' } } }] },
+  ])
+    expect((await a.call('settings', { ...config, ...change })).status).toBe(400);
+  expect((await a.call('test', { ...config, url: other.url })).status).toBe(400);
+  expect(other.calls('discovery')).toHaveLength(0);
+  expect((await a.call('test', { ...config, apiKey: 'wrong' })).status).toBe(502);
+  expect((await a.call('test', { ...config, url: other.url, apiKey: other.key })).status).toBe(200);
+  expect(await a.settings()).toEqual(s);
+  const state = await a.save({ ...s, peers: [bob] });
+  expect((await a.call('ping', { key: bob.key })).status).toBe(502);
+  expect((await a.call('catalog', { key: bob.key })).status).toBe(400);
+  expect((await a.call('ping', { key: 'missing' })).status).toBe(400);
+  expect((await a.call('catalog', { bad: true })).status).toBe(400);
+  expect((await a.call('settings', config)).status).toBe(409);
+  prowl.put({ ...real, discovery: { fields: [{ name: 'baseUrl', value: [] }] } });
+  expect((await a.call('refresh', {})).status).toBe(502);
+  prowl.put({ ...real, discovery: { id: 2 } });
+  expect((await a.call('refresh', {})).status).toBe(502);
+  expect((await a.settings()).revision).toEqual(state.revision);
 });
 
-function adminHost(host: string | undefined) {
-  vi.stubEnv('INDEXMESH_ADMIN_HOST', host);
-  onTestFinished(() => {
-    vi.unstubAllEnvs();
-  });
-}
-
-test('administration accepts localhost but refuses an external Host without disclosing settings', async () => {
-  adminHost(undefined);
-  const s = await instance();
-  const get = (host: string) => raw(`${s.admin}/admin/settings`, { headers: { Host: host } });
-  const state = saved(await get('localhost'));
-  const denied = await get('outside.example');
-  expectStatus(denied, 403, 'localhost');
-  expectPrivate(denied.body, state.publicKey, state.revision);
-});
-
-test('a URL instead of an admin hostname fails at startup with configuration guidance', async () => {
-  adminHost('http://nas.home.arpa:8088');
-  const s = await installation();
-  await s.rejectStartup([], 'INDEXMESH_ADMIN_HOST');
-});
-
-test.each([
-  ['192.168.1.20', '192.168.1.20:8088'],
-  ['NAS.home.arpa', 'nas.home.arpa:8088'],
-])('only the admin listener accepts the additional host %s', async (configured, host) => {
-  adminHost(configured);
-  const s = await instance();
-  const headers = { host };
-  const state = await s.settings();
-  expectStatus(await raw(s.admin + '/', { headers }), 200, 'Configure Settings');
-  expect(saved(await raw(s.admin + '/admin/settings', { headers }))).toEqual(state);
-  expectStatus(await raw(s.admin + '/admin/settings', { headers: { host: configured + '.other' } }), 403);
-
-  const write = (origin: string) =>
-    raw(s.admin + '/admin/desktop', {
-      method: 'POST',
-      headers: { host, origin, 'Content-Type': 'application/json' },
-    });
-  expectStatus(await write('http://other.example'), 403);
-  expectStatus(await write(`http://${host}`), 200, '"opened":true');
-  expectStatus(await raw(s.admin + '/health'), 200, 'ok');
-
-  const peer = await tunnelClient(s, '172.30.0.11');
-  await s.share(peer.peer);
-  expectStatus(await peer.get('/api?t=caps'), 200, '<caps>');
-  for (const path of ['/', '/game.js', '/admin/desktop', '/admin/settings']) {
-    expectStatus(await peer.get(path, headers), 404);
-    expectStatus(await raw(s.local + path, { headers }), 404);
-  }
-});
-
-test('Generic Newznab advertises supported searches, authenticates data and rejects invalid parameters', async () => {
-  const s = await instance();
-  const p = await prowlarr(await meshEntry(s, 5));
-  await s.connect(p);
-  const caps = await p.query(5, 't=caps');
-  expectStatus(caps, 200);
-  const root = parseXml(caps.body);
-  expect(root.tagName).toBe('caps');
-  expect(one(root, 'limits').getAttribute('max')).toBe('100');
-  const categories = elements(root, 'subcat').map((cat) => Number(cat.getAttribute('id')));
-  for (const f of catalog) expect(categories).toContain(f.Category);
-  expect(elements(root, 'category').map((cat) => cat.getAttribute('id'))).toContain('5000');
-  const searching = one(root, 'searching');
-  for (const op of ['search', 'tv-search', 'movie-search']) {
-    const node = one(searching, op);
-    expect(node.getAttribute('available')).toBe('yes');
-    const params = node.getAttribute('supportedParams')?.split(',');
-    expect(params).toEqual(expect.arrayContaining(['q', 'cat', 'minage', 'maxage', 'minsize', 'maxsize']));
-    if (op === 'tv-search') expect(params).toEqual(expect.arrayContaining(['season', 'ep']));
-    if (op === 'movie-search') expect(params).toContain('imdbid');
-  }
-  expectPrivate(caps.body, 'music-search', 'book-search', p.key);
-  expectStatus(await s.api('t=caps', ''), 200, '<caps>');
-  expectError(await s.api('t=search', ''), 401, 100);
-  expectError(await s.api('t=get&id=opaque', ''), 401, 100);
-  expectError(await s.api('t=search', p.key), 401, 100);
-  const old = await s.key();
-  const key = await s.key('rotate');
-  expectError(await s.api('t=search', old), 401, 100);
-  expectError(await s.api('t=search&apikey=' + key, ''), 503, 900);
-  expectError(await s.query('t=get&id=unknown'), 404, 300);
-  expectError(await s.query(''), 400, 200);
-  expectError(await s.query('t=get'), 400, 200);
-  expectError(await s.query('t=book'), 400, 202);
-  for (const query of [
-    't=search&t=movie',
-    't=search&limit=0',
-    't=search&limit=101',
-    't=search&offset=-1',
-    't=search&cat=5000,bad',
-    't=search&o=json',
-    't=tvsearch&season=abc',
-    't=movie&imdbid=x',
-    't=search&indexerid=7',
-    't=get&id=http%3A%2F%2Fexample.invalid',
-    't=search&q=%zz',
-    't=search&minage=-1',
-    't=search&maxage=2147483648',
-    't=movie&minage=2147483648',
-    't=tvsearch&maxage=1.5',
-    't=search&minsize=-1',
-    't=movie&maxsize=9223372036854775808',
-    't=search&minsize=9223372036854775808',
-    't=search&maxsize=',
-    't=search&minsize=1&minsize=2',
-    't=search&minbytes=10',
-    't=get&id=opaque&minage=1',
-    't=caps&minsize=0',
-  ]) {
-    const reply = await s.query(query);
-    expect(reply.status, query).toBe(400);
-    expectError(reply, 400, 201);
-  }
-  for (const path of ['/', '/app.js', '/admin/settings', '/admin/key/reveal', '/api?t=caps']) {
-    expectStatus(await raw(s.local + path), 404);
-  }
-  expectStatus(await raw(s.admin + '/indexmesh/api?t=caps'), 404);
-  p.expectIDs('search');
+test('endpoint authentication is distinct from pinning and pairing alone grants nothing', async () => {
+  const a = await instance(),
+    b = await instance(),
+    relay = await proxy(a);
+  const x = await a.settings(),
+    y = await b.settings(),
+    wrong = peer(randomBytes(32).toString('base64'), relay.endpoint);
+  x.endpoint = relay.endpoint;
+  x.peers = [peer(y.publicKey)];
+  await a.save(x);
+  let s = await b.save({ ...y, peers: [wrong] });
+  await expect
+    .poll(async () => (await b.call('ping', { key: wrong.key })).body.toString())
+    .toContain('mismatch');
+  expect(relay.attempts()).toBe(1);
+  s.peers = [{ ...peer(x.publicKey, relay.endpoint), from: 'Extended' }];
+  s = await b.save(s);
+  await b.online(x.publicKey);
+  expect((await b.call('ping', { key: x.publicKey })).status).toBe(200);
+  expect((await b.call('catalog', { key: x.publicKey })).status).toBe(502);
+  s.peers[0].enabled = false;
+  await b.save(s);
+  await expect.poll(async () => (await a.settings()).latency[y.publicKey]).toBe(0);
+  expect((await b.call('ping', { key: x.publicKey })).status).toBe(400);
 });

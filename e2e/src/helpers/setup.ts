@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix, resolve } from 'node:path';
 import { parseCLI, type TestProject } from 'vitest/node';
@@ -28,27 +36,34 @@ export default function setup(project: TestProject) {
   if (process.argv[2] === 'list') return;
   const { filter, options } = parseCLI(['vitest', ...process.argv.slice(2)]);
   const dir = mkdtempSync(join(tmpdir(), 'indexmesh-e2e-'));
-  const counters = process.env.INDEXMESH_COVERAGE_DIR || join(dir, 'counters');
+  const suite = project.vitest.config.mode === 'browser' ? 'browser' : 'api';
   // Use Vitest's parsed selectors; reporter, worker and shuffle options don't narrow the suite.
   const { testNamePattern, tagsFilter, shard, changed, related, watch } = project.vitest.config;
-  const full = !(
-    filter.length ||
-    options.exclude?.length ||
-    options.lastFailed ||
-    testNamePattern ||
-    tagsFilter?.length ||
-    shard ||
-    changed ||
-    related?.length ||
-    watch
-  );
+  const full =
+    project.vitest.config.mode !== 'review' &&
+    !(
+      filter.length ||
+      options.exclude?.length ||
+      options.lastFailed ||
+      testNamePattern ||
+      tagsFilter?.length ||
+      shard ||
+      changed ||
+      related?.length ||
+      watch
+    );
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const counters = full
+    ? resolve(process.env.INDEXMESH_COVERAGE_DIR || join(reports, suite))
+    : join(dir, 'counters');
   try {
     if (full) {
       mkdirSync(reports, { recursive: true });
       for (const file of [profile, html, summary]) rmSync(join(reports, file), { force: true });
     }
-    mkdirSync(counters);
+    mkdirSync(counters, { recursive: true });
+    for (const name of readdirSync(counters))
+      if (/^cov(meta|counters)\./.test(name)) rmSync(join(counters, name));
     go(
       'build',
       '-cover',
@@ -58,7 +73,29 @@ export default function setup(project: TestProject) {
       join(dir, 'indexmesh'),
       './cmd/indexmesh',
     );
-    go('build', '-o', join(dir, 'bridge'), './testdata/bridge');
+    if (suite === 'api') go('build', '-o', join(dir, 'peer'), './testdata/peer');
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-new',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1',
+        '-keyout',
+        join(dir, 'key.pem'),
+        '-out',
+        join(dir, 'cert.pem'),
+      ],
+      { stdio: 'ignore' },
+    );
     project.provide('runDir', dir);
     project.provide('counters', counters);
   } catch (error) {
@@ -68,7 +105,17 @@ export default function setup(project: TestProject) {
   return () => {
     try {
       if (!full) console.log('Filtered run: full backend coverage report unchanged.');
-      if (full || readdirSync(counters).length) report(counters, full ? reports : dir, full);
+      if (full || readdirSync(counters).length) report(counters, full ? counters : dir, full);
+      if (full) {
+        const meta = readdirSync(counters).find((f) => f.startsWith('covmeta.'));
+        const dirs = [
+          counters,
+          ...['api', 'browser']
+            .map((n) => join(reports, n))
+            .filter((d) => d !== counters && meta && existsSync(join(d, meta))),
+        ];
+        report(dirs.join(','), reports, true);
+      }
     } finally {
       cleanup();
     }

@@ -47,7 +47,7 @@ jobs:
               echo 'No Go unit tests contributed coverage.'
             fi
             echo '```'
-            echo '### End-to-end tests (API and Settings browser)'
+            echo '### End-to-end tests (API and admin browser)'
             echo '```'
             go tool covdata percent -i="$e2e"
             echo '```'

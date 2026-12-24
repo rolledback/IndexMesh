@@ -1,189 +1,208 @@
-import { spawn } from 'node:child_process';
-import { createSocket } from 'node:dgram';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
-import { expect, inject, onTestFinished, vi } from 'vitest';
-import { Client, type Peer } from './api-client';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { connect, type Socket } from 'node:net';
+import { join } from 'node:path';
+import { expect, inject, onTestFinished } from 'vitest';
 import { raw } from './http';
+import type { MockProwlarr } from './prowlarr';
 
-export async function tcpAddress() {
-  await using listener = createServer().listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const addr = listener.address();
-  if (!addr || typeof addr === 'string') throw new Error('No loopback TCP address');
-  return `127.0.0.1:${addr.port}`;
+export interface Source {
+  id: string;
+  name: string;
 }
-
-function hasCode(error: unknown, code: string) {
-  return error instanceof Error && 'code' in error && error.code === code;
+export interface Peer {
+  name: string;
+  key: string;
+  endpoint: string;
+  enabled: boolean;
+  from: string;
+  to: string;
+  shared: string[];
+  selected: string[];
+  options: Record<string, { priority?: number; name?: string; tags?: string }>;
 }
-
-// Match WireGuard's separate wildcard sockets. A dual-stack bind alone can miss IPv4 conflicts.
-export async function udpPort() {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    await using ipv4 = createSocket('udp4');
-    ipv4.bind(0, '0.0.0.0');
-    await once(ipv4, 'listening');
-    const { port } = ipv4.address();
-    try {
-      await using ipv6 = createSocket({ type: 'udp6', ipv6Only: true });
-      ipv6.bind(port, '::');
-      await once(ipv6, 'listening');
-    } catch (error) {
-      if (hasCode(error, 'EADDRINUSE')) continue;
-      if (!hasCode(error, 'EAFNOSUPPORT')) throw error;
-    }
-    return port;
-  }
-  throw new Error('No common WireGuard UDP port available after 16 attempts');
+export interface Settings {
+  theme: 'dark' | 'light';
+  publicKey: string;
+  url: string;
+  base: string;
+  endpoint: string;
+  priority: number;
+  revision: string;
+  peers: Peer[];
+  local: Source[];
+  catalog: Record<string, Source[]>;
+  latency: Record<string, number>;
+  pending: Record<string, string[]>;
 }
-
-function diagnostics(log: string) {
-  return log.replace(/https?:\/\/\S+|[a-z0-9_+/=-]{24,}|apikey=\S+/gi, '[redacted]');
-}
-
-export function launch(name: 'indexmesh' | 'bridge', args: string[]) {
-  const dir = inject('runDir');
-  const child = spawn(join(dir, name), args, {
-    env: name === 'indexmesh' ? { ...process.env, GOCOVERDIR: inject('counters') } : process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  let reportedExit = false;
-  for (const pipe of [child.stdout, child.stderr]) pipe.on('data', (chunk) => (output += chunk));
-  const closed = once(child, 'close').then(([code, signal]) => ({ code, signal }));
+export function peer(key: string, endpoint = '', name = 'Bob'): Peer {
   return {
-    logs: () => output,
-    async wait(timeoutMs: number) {
-      const kill = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-      try {
-        return await closed;
-      } finally {
-        clearTimeout(kill);
-      }
-    },
-    async stop() {
-      if (!reportedExit) child.kill('SIGTERM');
-      const { code, signal } = await this.wait(8_000);
-      if (!reportedExit && code !== 0)
-        throw new Error(`${name} exited ${code ?? signal}: ${diagnostics(output)}`);
-    },
-    checkRunning() {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        reportedExit = true;
-        throw new Error(`${name} stopped before readiness: ${diagnostics(output)}`);
-      }
-    },
+    name,
+    key,
+    endpoint,
+    enabled: true,
+    from: 'Off',
+    to: 'Off',
+    shared: [],
+    selected: [],
+    options: {},
   };
 }
-
-export class Instance extends Client {
-  private process?: ReturnType<typeof launch>;
-  private prior = '';
-  private identity!: Peer;
-  readonly dir = mkdtempSync(join(inject('runDir'), 'instance-'));
-
-  constructor(
-    admin: string,
-    local: string,
-    readonly udp: number,
-    private readonly flags: string[],
-  ) {
-    super(`http://${admin}`, `http://${local}`);
-    onTestFinished(async () => {
-      await this.stop();
-      rmSync(this.dir, { recursive: true, force: true });
-    });
+export const password = 'temporary password';
+export class Instance {
+  readonly dir = mkdtempSync(join(inject('runDir'), 'node-'));
+  admin = '';
+  local = '';
+  listener = '';
+  cookie = '';
+  logs = '';
+  child?: ChildProcess;
+  constructor() {
+    onTestFinished(() => this.stop());
   }
-
-  private spawn(overrides: string[]) {
-    if (this.process) throw new Error('Instance is already running');
-    return launch('indexmesh', [
-      '-config',
-      this.dir,
-      '-static',
-      resolve('../frontend'),
-      '-listen',
-      new URL(this.admin).host,
-      '-newznab',
-      new URL(this.local).host,
-      ...this.flags,
-      ...overrides,
-    ]);
-  }
-
-  async start(...overrides: string[]) {
-    const child = (this.process = this.spawn(overrides));
-    await vi.waitUntil(
-      async () => {
-        child.checkRunning();
-        const r = await raw(this.admin + '/health', { timeout: 500 }).catch((error: unknown) => {
-          if (hasCode(error, 'ECONNREFUSED')) return;
-          throw error;
-        });
-        if (!r) return false;
-        expect(r.status, 'IndexMesh readiness').toBe(200);
-        expect(r.body.toString()).toBe('ok\n');
-        return true;
-      },
-      { timeout: 8_000, interval: 30 },
-    );
-    const { publicKey, tunnelAddress, wireguardPort, appPort } = await this.settings();
-    this.identity = {
-      publicKey,
-      tunnelAddress,
-      wireguardPort,
-      appPort,
-      host: '127.0.0.1',
-      reachable: true,
-      enabled: true,
-      name: 'peer',
-      indexers: [],
-      forward: [],
-    };
+  async start(...args: string[]) {
+    const host = (s: string) => s.replace('http://', '') || '127.0.0.1:0';
+    const child = (this.child = spawn(
+      join(inject('runDir'), 'indexmesh'),
+      [
+        '-config',
+        this.dir,
+        '-static',
+        '../frontend',
+        '-listen',
+        host(this.admin),
+        '-newznab',
+        host(this.local),
+        '-peer',
+        host(this.listener),
+        '-ca',
+        join(inject('runDir'), 'cert.pem'),
+        '-timeout',
+        '4s',
+        ...args,
+      ],
+      { env: { ...process.env, INDEXMESH_ADMIN_HOST: '', GOCOVERDIR: inject('counters') } },
+    ));
+    this.logs = '';
+    this.cookie = '';
+    child.stderr.on('data', (d) => (this.logs += d));
+    await expect
+      .poll(
+        () => {
+          if (child.exitCode !== null) throw new Error(this.logs);
+          return this.logs;
+        },
+        { timeout: 5000 },
+      )
+      .toContain('peer: ');
+    const match = this.logs.match(/settings: (\S+); Newznab: (\S+); peer: (\S+)/)!;
+    [, this.admin, this.local, this.listener] = match;
+    expect((await raw(this.admin + '/health')).status).toBe(200);
     return this;
   }
-
-  peer(name: string, ...indexers: number[]): Peer {
-    return { ...this.identity, name, indexers, forward: [] };
-  }
-
-  async rejectStartup(overrides: string[], reason: string, ...privateValues: string[]) {
-    const child = this.spawn(overrides);
-    const result = await child.wait(8_000);
-    const logs = child.logs();
-    expect(result, diagnostics(logs)).toEqual({ code: 1, signal: null });
-    expect(logs.includes(reason), `Expected ${reason}: ${diagnostics(logs)}`).toBe(true);
-    expect(logs.includes(`settings: ${this.admin}`), 'announced readiness before failing').toBe(false);
-    for (const value of privateValues) expect(logs.includes(value), 'private startup output').toBe(false);
-  }
-
-  logs() {
-    return this.prior + (this.process?.logs() ?? '');
-  }
-
   async stop() {
-    const child = this.process;
-    if (!child) return;
-    this.process = undefined;
-    await child.stop();
-    this.prior += child.logs();
+    const c = this.child;
+    if (!c || c.exitCode !== null || c.signalCode) return;
+    const exit = once(c, 'exit');
+    c.kill('SIGTERM');
+    await exit;
   }
-
-  async restart() {
-    await this.stop();
-    await this.start();
+  call(action: string, body?: unknown, cookie = this.cookie) {
+    return raw(this.admin + '/admin/' + action, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+  async auth(setup = true) {
+    const r = await this.call(
+      setup ? 'setup' : 'login',
+      setup ? { password, confirm: password } : { password },
+    );
+    expect(r.status, r.body.toString()).toBe(200);
+    this.cookie = r.headers['set-cookie']![0].split(';')[0];
+    return this;
+  }
+  async settings(action = 'settings', body?: unknown): Promise<Settings> {
+    const r = await this.call(action, body);
+    expect(r.status, r.body.toString()).toBe(200);
+    return JSON.parse(r.body.toString());
+  }
+  save(s: Settings, apiKey = '') {
+    return this.settings('settings', payload(s, apiKey));
+  }
+  async configure(prowl: MockProwlarr, endpoint = '') {
+    return this.save({ ...(await this.settings()), endpoint, url: prowl.url, base: this.local }, prowl.key);
+  }
+  async online(key: string) {
+    await expect
+      .poll(async () => (await this.settings()).latency[key] ?? 0, { timeout: 10000 })
+      .toBeGreaterThan(0);
   }
 }
-
-export async function installation(...flags: string[]) {
-  const [admin, local, udp] = await Promise.all([tcpAddress(), tcpAddress(), udpPort()]);
-  return new Instance(admin, local, udp, flags);
+export async function instance() {
+  return (await new Instance().start()).auth();
+}
+export function payload({ revision, endpoint, url, base, priority, peers }: Settings, apiKey = '') {
+  return { revision, endpoint, url, base, priority, peers, apiKey };
 }
 
-export async function instance(...flags: string[]) {
-  const server = await installation(...flags);
-  return server.start('-wireguard-port', String(server.udp));
+export async function proxy(node: Instance, path = '/indexmesh') {
+  const pem = (file: string) => readFileSync(join(inject('runDir'), file + '.pem'));
+  const server = createServer({ key: pem('key'), cert: pem('cert') });
+  const sockets = new Set<Socket>();
+  let attempts = 0;
+  server.on('upgrade', (req, socket, head) => {
+    attempts++;
+    if (req.url !== path || req.headers['sec-websocket-extensions']) return socket.destroy();
+    const upstream = connect(Number(new URL(node.listener).port), '127.0.0.1');
+    sockets.add(upstream);
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    upstream.on('close', () => {
+      sockets.delete(upstream);
+      socket.destroy();
+    });
+    socket.on('close', () => upstream.destroy());
+    upstream.write(
+      `GET ${path} HTTP/1.1\r\n${req.rawHeaders.map((v, i) => v + (i % 2 ? '\r\n' : ': ')).join('')}\r\n`,
+    );
+    upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw Error('Missing proxy address');
+  const drop = () => {
+    for (const s of sockets) s.destroy();
+  };
+  onTestFinished(() => {
+    drop();
+    server.close();
+  });
+  return { endpoint: `wss://127.0.0.1:${addr.port}${path}`, drop, attempts: () => attempts };
+}
+export async function pair(left: MockProwlarr, right: MockProwlarr) {
+  const a = await instance(),
+    b = await instance(),
+    relay = await proxy(a);
+  const x = await a.configure(left, relay.endpoint),
+    y = await b.configure(right);
+  x.peers = [{ ...peer(y.publicKey), from: 'Extended', to: 'Basic', shared: x.local.map((i) => i.id) }];
+  y.peers = [
+    {
+      ...peer(x.publicKey, relay.endpoint, 'Alice'),
+      from: 'Basic',
+      to: 'Extended',
+      shared: y.local.slice(0, 2).map((i) => i.id),
+    },
+  ];
+  await a.save(x);
+  await b.save(y);
+  await a.online(y.publicKey);
+  const catalog = await a.settings('catalog', { key: y.publicKey });
+  return { a, b, relay, x: catalog, y: await b.settings(), feeds: catalog.catalog[y.publicKey] };
 }

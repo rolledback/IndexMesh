@@ -1,214 +1,145 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>IndexMesh settings</title>
-    <link rel="icon" href="/icon.svg" />
-    <link rel="stylesheet" href="/styles.css" />
-    <script type="module" src="/app.js"></script>
-  </head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>IndexMesh · Control Panel</title>
+  <link rel="icon" href="/icon.svg" /><link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/admin.js"></script>
   <body>
-    <main id="entry">
-      <header>
-        <img alt="" src="/icon.svg" width="38" height="38" />
-        <h1>IndexMesh</h1>
-        <span>Local settings</span>
-      </header>
-      <button class="primary" id="configure" disabled>Configure Settings</button>
-      <p id="entry-status" role="status"></p>
-      <noscript>Enable JavaScript to configure IndexMesh.</noscript>
-    </main>
-    <div id="game" hidden>
-      <canvas id="view" tabindex="0" aria-label="First-person view"></canvas>
-      <div id="crosshair" aria-hidden="true"></div>
-      <div id="shutter" aria-hidden="true"></div>
-      <div id="messages">
-        <div id="help"></div>
-        <div id="notice" role="status"></div>
+    <svg aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="monitor" viewBox="0 0 24 24">
+          <path fill="#0d101c" d="M1 1h21v16h-7v2h4v4H5v-4h4v-2H1z" />
+          <path fill="#a0abc5" d="M2 2h19v14H2zM10 16h4v3h-4zM6 20h12v2H6z" />
+          <path fill="#e4eff5" d="M2 2h19v1H3v13H2zM6 19h11v1H6z" />
+          <path fill="#596984" d="M20 3h1v13H3v-1h17zM7 21h11v1H7z" />
+          <path fill="#0e213e" d="M4 4h15v10H4z" />
+          <path fill="#17608a" d="M5 5h13v8H5z" />
+          <path fill="#2683a0" d="M5 5h13L5 13z" />
+          <path fill="#72f9db" d="M6 10h2V8h2V6h2v3h2V7h3v4h-2v1h-3v-1h-2V9H9v2H6z" />
+          <path fill="#e2fff0" d="M6 10h2v1H6zM10 6h2v2h-2zM15 7h2v2h-2z" />
+          <path fill="#54ff99" d="M16 14h2v1h-2z" />
+        </symbol>
+        <symbol id="network" viewBox="0 0 24 24">
+          <path fill="light-dark(#00765b, #91ffd1)" d="M11 7h2v5h7v5h-2v-3H6v3H4v-5h7z" />
+          <path fill="light-dark(#627696, #b9c7ed)" d="M6 0h12v9H6zM0 14h10v8H0zM14 14h10v8H14z" />
+          <path
+            fill="light-dark(#91a4c0, #f1f5ff)"
+            d="M6 0h12v1H7v8H6zM0 14h10v1H1v7H0zM14 14h10v1h-9v7h-1z"
+          />
+          <path fill="#101e42" d="M8 2h8v5H8zM2 16h6v4H2zM16 16h6v4h-6z" />
+          <path fill="#44c9d8" d="M8 2h7v4H8zM2 16h5v3H2zM16 16h5v3h-5z" />
+          <path fill="#97a9c5" d="M9 9h6v1H9zM2 22h6v1H2zM16 22h6v1h-6z" />
+        </symbol>
+        <symbol id="disk" viewBox="0 0 24 24">
+          <path fill="#101523" d="M3 3h18v17H3z" />
+          <path fill="#7a8da6" d="M4 4h16v15H4z" />
+          <path fill="#dfe8f1" d="M4 4h16v1H5v14H4zM5 10h15v1H5zM5 15h15v1H5z" />
+          <path fill="#2e405a" d="M6 6h12v3H6zM6 11h12v3H6zM6 16h12v2H6z" />
+          <path fill="#88f9c9" d="M14 7h3v1h-3zM14 12h3v1h-3zM14 17h3v1h-3z" />
+        </symbol>
+        <symbol id="sun" viewBox="0 0 24 24">
+          <path
+            fill="#a6530b"
+            d="M10 0h4v5h-4zM10 19h4v5h-4zM0 10h5v4H0zM19 10h5v4h-5zM3 3h4v4H3zM17 3h4v4h-4zM3 17h4v4H3zM17 17h4v4h-4zM9 5h6v1h2v2h1v1h1v6h-1v1h-1v2h-2v1H9v-1H7v-2H6v-1H5V9h1V8h1V6h2z"
+          />
+          <path
+            fill="#ffb433"
+            d="M11 0h2v4h-2zM11 20h2v4h-2zM0 11h4v2H0zM20 11h4v2h-4zM3 3h3v3H3zM18 3h3v3h-3zM3 18h3v3H3zM18 18h3v3h-3zM9 6h6v1h2v2h1v6h-1v2h-2v1H9v-1H7v-2H6V9h1V7h2z"
+          />
+          <path fill="#ffe976" d="M9 6h6v1h1v7h-2v2H7v-1H6V9h1V7h2z" />
+          <path fill="#fffde0" d="M9 7h5v1h-4v2H8v3H7V9h2z" />
+        </symbol>
+        <symbol id="moon" viewBox="0 0 24 24">
+          <path
+            fill="#394568"
+            d="M8 1h6v2h-2v2h-1v6h2v2h6v-1h3v4h-1v2h-2v2h-2v1h-2v1H8v-1H6v-1H4v-2H2v-3H1V8h1V6h2V4h2V2h2z"
+          />
+          <path
+            fill="#93aef5"
+            d="M8 2h4v1h-1v2h-1v6h2v2h1v1h6v-1h2v3h-1v2h-2v1h-2v1h-2v1H8v-1H6v-1H4v-2H3v-2H2V8h1V6h2V4h3z"
+          />
+          <path fill="#e0eaff" d="M8 2h4v1h-2v2H9v7h2v2h2v1h6v1h-2v1h-2v1H8v-1H5v-2H3V8h1V6h1V4h3z" />
+          <path fill="#ffcc62" d="M17 2h2v3h3v2h-3v3h-2V7h-3V5h3z" />
+          <path fill="#fff5c8" d="M17 5h2v2h-2z" />
+        </symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+          <path
+            fill="#101523"
+            d="M9 0h6v3h2V2h3v1h1v1h1v3h-1v2h3v6h-3v2h1v3h-1v1h-1v1h-3v-1h-2v3H9v-3H7v1H4v-1H3v-1H2v-3h1v-2H0V9h3V7H2V4h1V3h1V2h3v1h2z"
+          />
+          <path
+            fill="#a5b6d3"
+            d="M10 1h4v3h3V3h2v1h1v1h1v2h-1v3h3v4h-3v3h1v2h-1v1h-1v1h-2v-1h-3v3h-4v-3H7v1H5v-1H4v-1H3v-2h1v-3H1v-4h3V7H3V5h1V4h1V3h2v1h3z"
+          />
+          <path
+            fill="#eef6ff"
+            d="M10 1h4v1h-3v3H7V4h3zM5 3h2v1H5v1H4v2H3V5h1V4h1zM17 3h2v1h-2zM1 10h3V7h1v4H2v3H1zM3 17h2v1H3z"
+          />
+          <path
+            fill="#596984"
+            d="M19 7h1v3h-1zM19 13h4v1h-3v3h-1zM20 17h1v2h-1v1h-1v1h-2v-1h2v-1h1zM7 19h4v3h3v1h-4v-3H7zM13 19h4v1h-3v2h-1zM4 13H1v1h3v3h1v-4z"
+          />
+          <path fill="#596984" d="M9 6h6v1h2v2h1v6h-1v2h-2v1H9v-1H7v-2H6V9h1V7h2z" />
+          <path fill="#eef6ff" d="M7 14h1v2h2v1h4v-1h2v-2h1v2h-1v1h-2v1h-4v-1H8v-1H7z" />
+          <path fill="#191e28" d="M10 8h4v1h1v1h1v4h-1v1h-1v1h-4v-1H9v-1H8v-4h1V9h1z" />
+        </symbol>
+        <symbol id="tiger" viewBox="0 0 24 24">
+          <path fill="#101523" d="M3 1h5v2h8V1h5v1h1v5h-1v2h1v6h1v8H1v-8h1V9h1V7H2V2h1z" />
+          <path fill="#ff792b" d="M3 3h1V2h3v2h10V2h3v1h1v4h-1v2h1v7H3V9h1V7H3z" />
+          <path fill="#ffbd59" d="M4 2h3v1H4v4H3V3h1zM7 4h10v1H7zM17 2h3v1h-3z" />
+          <path
+            fill="#54251d"
+            d="M4 4h2v2H4zM18 4h2v2h-2zM7 4h2v2h1v2H8V6H7zM11 4h2v3h-2zM15 4h2v2h-1v2h-2V6h1z"
+          />
+          <path fill="#54251d" d="M3 9h3v2H3zM3 13h3v2H3zM18 9h3v2h-3zM18 13h3v2h-3z" />
+          <path fill="#fff4db" d="M6 9h4v4h4V9h4v3h1v4h-3v1H8v-1H5v-4h1z" />
+          <path fill="#ffba35" d="M6 10h3v3H6zM15 10h3v3h-3z" />
+          <path fill="#201923" d="M7 10h2v3H7zM15 10h2v3h-2zM10 13h4v2h-1v1h-2v-1h-1z" />
+          <path fill="#f4a169" d="M2 16h20v6H2z" />
+          <path fill="#ffcf99" d="M2 16h20v1H3v5H2z" />
+          <path fill="#a55335" d="M21 17h1v5H3v-1h18zM17 18h1v-1h1v1h1v1h-1v2h-1v-2h-1z" />
+          <path fill="#fff4db" d="M8 15h3v3H8zM13 15h3v3h-3z" />
+        </symbol>
+        <symbol id="padlock" viewBox="0 0 24 24">
+          <path fill="light-dark(#596a83, #cdd9ec)" d="M6 11V5h2V3h8v2h2v6h-3V6H9v5z" />
+          <path fill="#ffcb68" d="M4 10h16v11H4z" />
+          <path fill="#ffeaa1" d="M4 10h16v1H5v9H4z" />
+          <path fill="#b57230" d="M19 11h1v10H5v-1h14z" />
+          <path fill="#334058" d="M10 13h4v3h-1v2h-2v-2h-1z" />
+        </symbol>
+      </defs>
+    </svg>
+    <main hidden id="panel" aria-label="IndexMesh">
+      <nav class="tools" aria-label="Settings">
+        <button data-view="peers" aria-pressed="true">
+          <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#network" /></svg>Peers
+        </button>
+        <button data-view="prowlarr" aria-pressed="false">
+          <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#tiger" /></svg>Prowlarr
+        </button>
+        <button data-view="settings" aria-pressed="false">
+          <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#gear" /></svg>Settings
+        </button>
+        <div class="grow"></div>
+        <button class="lock" id="lock" aria-label="Lock">
+          <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#padlock" /></svg
+          ><span>Lock</span>
+        </button>
+      </nav>
+      <div id="body"></div>
+      <div class="actions" id="pending" hidden>
+        <p id="msg" class="grow" aria-live="polite"></p>
+        <button id="reset">Revert</button><button id="apply" class="primary">Apply changes</button>
       </div>
-      <div id="action"></div>
-      <div id="speech" hidden>
-        <strong id="speaker"></strong>
-        <button id="line" aria-label="Finish speaking"></button>
-        <div id="choices"></div>
-      </div>
-      <div id="failure" hidden>
-        <strong>Asleep at the wheel.</strong>
-        <p>Try again.</p>
-      </div>
-    </div>
-    <main id="desktop" hidden>
-      <button id="launch">
-        <svg aria-hidden="true" width="48" height="48" viewBox="0 0 24 24" shape-rendering="crispEdges">
-          <path fill="#17182a" d="M3 3h19v15H3zM7 19h11v3H7z" />
-          <path fill="silver" stroke="white" d="M2 2h19v15H2zM7 18h9v2H7z" />
-          <path fill="#001985" d="M4 4h15v10H4z" />
-          <path stroke="white" d="M6 6.5h11M6 9h11M6 11.5h11" />
-          <path fill="#ffe15f" d="M8 5h2v3H8zM14 8h2v2h-2zM10 10h2v3h-2z" />
-          <path fill="#27842e" d="M17 15h2v1h-2z" />
-        </svg>
-        Settings
-      </button>
-      <div id="program" role="region" tabindex="-1" aria-labelledby="title" hidden>
-        <div class="titlebar">
-          <strong id="title">IndexMesh &ndash; Settings</strong>
-          <button id="minimize" aria-label="Minimize Settings">_</button>
-          <button id="maximize" aria-label="Maximize Settings">&#9633;</button>
-          <button id="close" aria-label="Close Settings">&times;</button>
-        </div>
-        <div id="window-body">
-          <p id="status" role="status"></p>
-          <div id="open-error" role="alert" hidden>
-            <span id="open-message"></span>
-            <button id="retry">Retry</button>
-          </div>
-          <div id="settings" hidden>
-            <div class="columns">
-              <section>
-                <div class="row">
-                  <h2>This instance</h2>
-                  <button id="replay" type="button">Replay adventure</button>
-                </div>
-                <p>
-                  Give these details to trusted peers. If reachable, also give them your external host or
-                  domain.
-                </p>
-                <label>
-                  WireGuard public key
-                  <input id="public-key" class="mono" readonly />
-                </label>
-                <dl>
-                  <dt>WireGuard port</dt>
-                  <dd id="udp"></dd>
-                  <dt>Tunnel address</dt>
-                  <dd id="tunnel"></dd>
-                  <dt>Peer endpoint</dt>
-                  <dd id="endpoint"></dd>
-                </dl>
-                <label class="check">
-                  <input type="checkbox" id="reachable" />
-                  My WireGuard port is reachable
-                </label>
-                <p>Changes apply immediately. At least one side of each pair must be reachable.</p>
-              </section>
-              <section>
-                <h2>Generic Newznab</h2>
-                <p>Add one entry in Prowlarr for all remote results. Keep this key private.</p>
-                <label>
-                  Base URL
-                  <input id="base" class="mono" readonly />
-                </label>
-                <label>
-                  API path
-                  <input class="mono" value="/indexmesh/api" readonly />
-                </label>
-                <p>In Docker, replace the hostname with the IndexMesh service name.</p>
-                <label>
-                  IndexMesh API key
-                  <input id="local-key" class="mono" readonly placeholder="Hidden" />
-                </label>
-                <div class="actions">
-                  <button id="reveal">Reveal key</button>
-                  <button id="rotate" class="danger">Regenerate</button>
-                </div>
-              </section>
-            </div>
-            <section>
-              <h2>Prowlarr connection</h2>
-              <p>Use this instance's own Prowlarr. Manage indexers and their credentials there.</p>
-              <form id="connection">
-                <div class="columns">
-                  <label>
-                    Base URL
-                    <input id="url" type="url" required placeholder="http://127.0.0.1:9696" />
-                  </label>
-                  <label>
-                    Prowlarr API key
-                    <span id="key-state"></span>
-                    <input id="prowlarr-key" type="password" autocomplete="new-password" />
-                  </label>
-                </div>
-                <div class="actions">
-                  <button class="primary">Save connection</button>
-                  <button type="button" id="refresh">Test &amp; refresh indexers</button>
-                </div>
-              </form>
-              <h3>Shareable Usenet indexers</h3>
-              <div id="sources" class="list"></div>
-            </section>
-            <section>
-              <div class="row">
-                <h2>Peers</h2>
-                <button id="add" class="primary">Add peer</button>
-              </div>
-              <p>
-                Enabled peers receive your searches. They can only use the indexers and peers you explicitly
-                share.
-              </p>
-              <div id="peers"></div>
-            </section>
-          </div>
-        </div>
-      </div>
-      <div id="taskbar">
-        <strong>IndexMesh</strong>
-        <button id="task" hidden>Settings</button>
-        <button id="sound">Mute</button>
-        <time id="clock"></time>
+      <div id="notice" hidden>
+        <i aria-hidden="true"></i><span role="status"></span><button aria-label="Dismiss">×</button>
       </div>
     </main>
-    <dialog id="editor" aria-labelledby="peer-title">
-      <form id="peer-form">
-        <fieldset id="peer-inputs">
-          <h2 id="peer-title"></h2>
-          <label>
-            Friendly name
-            <input name="name" required />
-          </label>
-          <label>
-            Peer's WireGuard public key
-            <input name="publicKey" class="mono" required autocomplete="off" />
-          </label>
-          <div class="pair">
-            <label>
-              Tunnel address
-              <input name="tunnelAddress" placeholder="10.0.0.2" required />
-            </label>
-            <label>
-              Application port
-              <input name="appPort" type="number" min="1" max="65535" required />
-            </label>
-          </div>
-          <label class="check">
-            <input name="reachable" type="checkbox" />
-            This peer is reachable over WireGuard
-          </label>
-          <div class="pair" id="external">
-            <label>
-              WireGuard host or domain
-              <input name="host" placeholder="peer.example.org" />
-            </label>
-            <label>
-              UDP port
-              <input name="wireguardPort" type="number" min="1" max="65535" />
-            </label>
-          </div>
-          <h3>Allow this peer to search</h3>
-          <div id="indexers" class="list"></div>
-          <h3>Allow this peer to forward through you to</h3>
-          <div id="forward" class="list"></div>
-          <label class="check">
-            <input name="enabled" type="checkbox" />
-            Enable this peer
-          </label>
-          <p id="peer-error" role="alert"></p>
-          <div class="actions">
-            <button class="primary">Save peer</button>
-            <button type="button" id="cancel">Cancel</button>
-          </div>
-        </fieldset>
-      </form>
+    <main id="login" class="login" hidden></main>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <h2 id="dialogTitle"></h2>
+      <form class="dialogbody" id="editor"></form>
     </dialog>
   </body>
 </html>

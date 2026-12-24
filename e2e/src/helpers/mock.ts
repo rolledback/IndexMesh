@@ -7,6 +7,8 @@ export interface Call {
   id: number;
   params: URLSearchParams;
   headers: IncomingHttpHeaders;
+  method: string;
+  body: string;
 }
 
 type Fault =
@@ -26,6 +28,10 @@ export function token() {
 
 export class History {
   private readonly requests = new Map<string, Call[]>();
+
+  get requestCount() {
+    return [...this.requests.values()].reduce((count, calls) => count + calls.length, 0);
+  }
 
   calls(op: string): readonly Call[] {
     return this.requests.get(op) ?? [];
@@ -75,9 +81,11 @@ export abstract class MockService extends History {
     this.url = await listen(async (req, res, signal) => {
       const url = new URL(req.url!, this.url);
       const { op, id } = this.route(url);
-      const call = { id, params: url.searchParams, headers: req.headers };
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const call = { id, params: url.searchParams, headers: req.headers, method: req.method!, body };
       this.record(op, call);
-      if (req.method !== 'GET' || op === 'unexpected') {
+      if (op === 'unexpected') {
         res.writeHead(404).end();
         return;
       }

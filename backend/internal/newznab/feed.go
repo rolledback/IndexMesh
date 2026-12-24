@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,11 +21,11 @@ type Attribute struct {
 }
 
 type Release struct {
-	Title, Link string
-	Published   time.Time
-	Size        int64
-	Categories  []string
-	Attributes  []Attribute
+	Title, Link, Enclosure string
+	Published              time.Time
+	Size                   int64
+	Categories             []string
+	Attributes             []Attribute
 }
 
 func (r Release) Identity() [sha256.Size]byte {
@@ -58,26 +59,28 @@ type metadata struct {
 }
 
 type incoming struct {
-	XMLName xml.Name `xml:"rss"`
-	Channel *struct {
-		Title    string    `xml:"title"`
-		Response *metadata `xml:"response"`
-		Error    *struct{} `xml:"error"`
-		Items    []struct {
-			item
+	XMLName  xml.Name `xml:"rss"`
+	Channels []struct {
+		Responses []struct {
+			Offset *int `xml:"offset,attr"`
+			Total  *int `xml:"total,attr"`
+		} `xml:"response"`
+		Items []struct {
+			Title      string      `xml:"title"`
+			PubDate    string      `xml:"pubDate"`
+			Size       string      `xml:"size"`
+			Categories []string    `xml:"category"`
+			Links      []string    `xml:"link"`
+			Enclosures []enclosure `xml:"enclosure"`
 			Attributes []Attribute `xml:"attr"`
 		} `xml:"item"`
 	} `xml:"channel"`
-	Error *struct{} `xml:"error"`
 }
 
 // Rebuild metadata rather than relaying GUIDs, comments, descriptions or arbitrary URL attributes.
 func (i item) release(attrs []Attribute) (Release, bool) {
-	r := Release{Title: strings.TrimSpace(i.Title), Link: strings.TrimSpace(i.Link)}
-	if r.Link == "" {
-		r.Link = i.Enclosure.URL
-	}
-	if r.Title == "" || r.Link == "" || strings.Contains(r.Title, "://") || strings.Contains(strings.ToLower(r.Title), "apikey=") {
+	r := Release{Title: strings.TrimSpace(i.Title), Link: i.Link, Enclosure: i.Enclosure.URL}
+	if r.Title == "" || r.Link == "" || r.Enclosure == "" || strings.Contains(r.Title, "://") || strings.Contains(strings.ToLower(r.Title), "apikey=") {
 		return r, false
 	}
 	var err error
@@ -118,49 +121,106 @@ func (i item) release(attrs []Attribute) (Release, bool) {
 	return r, err == nil && r.Size >= 0
 }
 
-func readXML(body io.Reader, max int64, dest any) bool {
-	b, err := io.ReadAll(io.LimitReader(body, max+1))
-	if err != nil || int64(len(b)) > max {
-		return false
-	}
-	d := xml.NewDecoder(bytes.NewReader(b))
-	return d.Decode(dest) == nil && len(bytes.TrimSpace(b[d.InputOffset():])) == 0
+// encoding/xml otherwise matches extension elements (including atom:link)
+// by their local name even when decoding into an unqualified field.
+type tokens struct {
+	d       *xml.Decoder
+	catalog bool
+	depth   int
 }
 
-func ValidCapabilities(body io.Reader) bool {
-	var caps struct {
-		XMLName xml.Name `xml:"caps"`
-		Server  struct {
-			Version string `xml:"version,attr"`
-		} `xml:"server"`
-		Error *struct{} `xml:"error"`
+func (t *tokens) Token() (xml.Token, error) {
+	for {
+		token, err := t.d.Token()
+		el, ok := token.(xml.StartElement)
+		if !ok {
+			if _, end := token.(xml.EndElement); end {
+				t.depth--
+			}
+			if text, ok := token.(xml.CharData); ok && (t.catalog || t.depth == 0) && len(bytes.TrimSpace(text)) != 0 {
+				return nil, errors.New("unexpected XML text")
+			}
+			return token, err
+		}
+		if t.catalog && (el.Name.Space != "" || t.depth > 1 || t.depth == 1 && el.Name.Local != "indexer") {
+			return nil, errors.New("invalid catalog element")
+		}
+		if el.Name.Space != "" && el.Name.Space != "http://www.newznab.com/DTD/2010/feeds/attributes/" {
+			if t.depth == 0 {
+				return nil, errors.New("invalid document namespace")
+			}
+			if err := t.d.Skip(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if el.Name.Local == "error" {
+			return nil, errors.New("Newznab error")
+		}
+		seen := map[string]bool{}
+		attrs := el.Attr[:0]
+		for _, a := range el.Attr {
+			if a.Name.Space != "" {
+				continue
+			}
+			if seen[a.Name.Local] {
+				return nil, errors.New("duplicate XML attribute")
+			}
+			seen[a.Name.Local] = true
+			attrs = append(attrs, a)
+		}
+		el.Attr = attrs
+		t.depth++
+		return el, nil
 	}
-	return readXML(body, 64<<10, &caps) && caps.Error == nil && strings.TrimSpace(caps.Server.Version) != ""
+}
+func ReadXML(body io.Reader, max int64, dest any) bool {
+	limited := &io.LimitedReader{R: body, N: max + 1}
+	_, catalog := dest.(*Catalog)
+	raw := xml.NewDecoder(limited)
+	d := xml.NewTokenDecoder(&tokens{d: raw, catalog: catalog})
+	if d.Decode(dest) != nil {
+		return false
+	}
+	for {
+		token, err := raw.Token()
+		if err != nil {
+			return err == io.EOF && limited.N > 0
+		}
+		switch v := token.(type) {
+		case xml.Comment, xml.ProcInst:
+		case xml.CharData:
+			if len(bytes.TrimSpace(v)) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
 }
 
 func ReadFeed(body io.Reader, offset int) (Page, *Failure) {
 	var feed incoming
-	if !readXML(body, 8<<20, &feed) || feed.Channel == nil {
-		return Page{}, Upstream.WithDetail("invalid, incomplete or oversized RSS feed")
+	if !ReadXML(body, 8<<20, &feed) || len(feed.Channels) != 1 || len(feed.Channels[0].Items) > MaxLimit {
+		return Page{}, Upstream
 	}
-	if feed.Error != nil || feed.Channel.Error != nil {
-		return Page{}, Upstream.WithDetail("Newznab error in RSS feed")
-	}
-	ch := feed.Channel
+	ch := feed.Channels[0]
 	page := Page{RawCount: len(ch.Items)}
-	if meta := ch.Response; meta != nil {
-		if meta.Offset != offset || meta.Total < 0 {
-			return Page{}, Upstream.WithDetail("inconsistent search page metadata")
+	if len(ch.Responses) > 0 {
+		meta := ch.Responses[0]
+		if len(ch.Responses) != 1 || meta.Offset == nil || meta.Total == nil || *meta.Offset != offset || *meta.Total < 0 {
+			return Page{}, Upstream
 		}
-		page.Total = &meta.Total
+		page.Total = meta.Total
 	}
-	if page.RawCount == 0 && ch.Response == nil && ch.Title == "" {
-		return Page{}, Upstream.WithDetail("incomplete empty search page")
-	}
-	for i, raw := range ch.Items[:min(page.RawCount, MaxLimit)] {
-		release, ok := raw.release(raw.Attributes)
+	for _, raw := range ch.Items {
+		if len(raw.Links) != 1 || len(raw.Enclosures) != 1 {
+			return Page{}, Upstream
+		}
+		entry := item{Title: raw.Title, PubDate: raw.PubDate, Size: raw.Size, Categories: raw.Categories, Link: raw.Links[0], Enclosure: raw.Enclosures[0]}
+		release, ok := entry.release(raw.Attributes)
 		if !ok {
-			return Page{}, Upstream.WithDetail(fmt.Sprintf("result %d: invalid release metadata", i+1))
+			return Page{}, Upstream
 		}
 		page.Items = append(page.Items, release)
 	}

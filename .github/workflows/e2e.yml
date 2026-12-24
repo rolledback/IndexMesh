@@ -44,7 +44,7 @@ jobs:
         env:
           INDEXMESH_COVERAGE_DIR: ${{ github.workspace }}/coverage/api
         run: make test
-      - name: Run Settings browser tests
+      - name: Run admin browser tests
         env:
           INDEXMESH_COVERAGE_DIR: ${{ github.workspace }}/coverage/browser
         run: |
@@ -52,7 +52,7 @@ jobs:
           make test-browser
       - name: Summarize server coverage
         if: always() && hashFiles('coverage/summary.md') != ''
-        run: cat coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat coverage/api/summary.md coverage/browser/summary.md coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -1,7 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import { ParseError, type Element } from '@xmldom/xmldom';
 import { expect } from 'vitest';
-import type { Client } from './api-client';
 import { raw } from './http';
 import { MockService, token, type Call } from './mock';
 import { elements, newznab, one, parseXml, setLink, xml } from './xml';
@@ -16,19 +15,36 @@ export interface Entry {
   enabled: boolean;
   discovery?: Record<string, unknown>;
   editFeed?: (channel: Element) => void;
+  includeResponse?: boolean;
 }
 
-export async function meshEntry(server: Client, id: number): Promise<Entry> {
-  return {
-    id,
-    name: 'Renamed remote feed',
-    url: server.local,
-    path: '/indexmesh/api',
-    key: await server.key(),
-    protocol: 'usenet',
-    enabled: true,
-  };
+interface Resource {
+  id: number;
+  name: string;
+  fields: { name: string; value: string }[];
+  enable: boolean;
+  priority: number;
+  tags: number[];
+  appProfileId: number;
+  redirect: boolean;
+  implementation: string;
+  configContract: string;
+  definitionName: string;
 }
+const schema = {
+  name: 'Generic Newznab',
+  definitionName: 'Newznab',
+  implementationName: 'Newznab',
+  implementation: 'Newznab',
+  configContract: 'NewznabSettings',
+  protocol: 'usenet',
+  fields: [
+    { name: 'baseUrl', value: '' },
+    { name: 'apiPath', value: '/api', advanced: true },
+    { name: 'apiKey', privacy: 'apiKey' },
+    { name: 'additionalParameters', value: '' },
+  ],
+};
 
 // Parse decimal bounds once, keeping 64-bit byte counts out of floating point.
 function bounds(q: URLSearchParams) {
@@ -60,6 +76,22 @@ function withinBounds(limits: NonNullable<ReturnType<typeof bounds>>, item: Elem
 }
 
 export class MockProwlarr extends MockService {
+  schema: unknown = [
+    { ...schema, name: 'Other preset', fields: [...schema.fields, { name: 'unrelated', value: 'preset' }] },
+    { ...schema, presets: [] },
+  ];
+  profiles: unknown = [{ id: 7, name: 'Default' }];
+  readonly managed = new Map<number, Resource>();
+  readonly tags: { id: number; label: string }[] = [];
+  private next = 1000;
+  entries() {
+    return [...this.registry.values()].filter((e) => this.managed.has(e.id));
+  }
+  local(index = 0) {
+    const e = this.entries()[index];
+    return `${e.url}${e.path}?apikey=${e.key}&`;
+  }
+  loseResponse = false;
   private readonly registry = new Map<number, Entry>();
   private readonly downloads = new Map<string, string>();
 
@@ -69,6 +101,7 @@ export class MockProwlarr extends MockService {
 
   remove(id: number) {
     this.registry.delete(id);
+    this.managed.delete(id);
   }
 
   query(id: number, query: string) {
@@ -76,6 +109,10 @@ export class MockProwlarr extends MockService {
   }
 
   protected route(url: URL) {
+    const endpoint = /^\/api\/v1\/(indexer\/schema|indexer\/test|tag|appprofile|indexer\/(\d+))$/.exec(
+      url.pathname,
+    );
+    if (endpoint) return { op: endpoint[2] ? 'entry' : endpoint[1], id: Number(endpoint[2] || 0) };
     if (url.pathname === '/api/v1/indexer') return { op: 'discovery', id: 0 };
     const parts = /^\/(\d+)\/(api|download)$/.exec(url.pathname);
     if (!parts) return { op: 'unexpected', id: 0 };
@@ -87,13 +124,92 @@ export class MockProwlarr extends MockService {
 
   protected async handle(
     op: string,
-    { id, params, headers }: Call,
+    { id, params, headers, method, body }: Call,
     res: ServerResponse,
     signal: AbortSignal,
   ) {
     if (headers['x-api-key'] !== this.key && params.get('apikey') !== this.key) {
       res.writeHead(401).end('invalid Prowlarr key');
       return;
+    }
+    const json = (data: unknown, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    };
+    if (op === 'indexer/schema') return json(this.schema);
+    if (op === 'appprofile') return json(this.profiles);
+    if (op === 'tag') {
+      if (method === 'GET') return json(this.tags);
+      const t = { id: this.tags.length + 1, label: JSON.parse(body).label };
+      if (method !== 'POST' || !/^[a-z0-9-]+$/i.test(t.label)) return json({}, 400);
+      this.tags.push(t);
+      return json(t, 201);
+    }
+    if (op === 'entry' && method === 'DELETE') {
+      if (!this.managed.has(id)) return json({}, 404);
+      this.remove(id);
+      return json({});
+    }
+    if (method === 'POST' || method === 'PUT') {
+      const d: Resource = JSON.parse(body);
+      const field = (k: string) => d.fields.find((f) => f.name === k)!.value;
+      if (
+        d.appProfileId !== 7 ||
+        !d.redirect ||
+        d.priority < 1 ||
+        d.priority > 50 ||
+        d.implementation !== 'Newznab' ||
+        d.definitionName !== 'Newznab' ||
+        d.fields.some((f) => f.name === 'unrelated') ||
+        d.configContract !== 'NewznabSettings' ||
+        (method === 'PUT' && !this.managed.has(id)) ||
+        d.tags.some((n) => !this.tags.some((t) => t.id === n))
+      )
+        return json({}, 400);
+      const url = field('baseUrl'),
+        path = field('apiPath'),
+        key = field('apiKey');
+      if (!key || key === '********' || !path.endsWith('/api') || key === this.key) return json({}, 400);
+      if (d.enable)
+        for (const query of ['t=caps', 't=search&extended=1']) {
+          const result = await raw(`${url}${path}?${query}&apikey=${key}`, { signal });
+          if (result.status !== 200 || result.body.includes('<error'))
+            return json({ error: 'validation failed' }, 400);
+          if (query.startsWith('t=search') && !elements(parseXml(result.body), 'item').length)
+            return json(
+              [
+                {
+                  propertyName: '',
+                  errorMessage: 'Query successful, but no results were returned from your indexer.',
+                },
+              ],
+              400,
+            );
+        }
+      if (op === 'indexer/test') return json({});
+      d.id = id || this.next++;
+      this.managed.set(d.id, d);
+      this.put({
+        id: d.id,
+        name: d.name,
+        url,
+        path,
+        key,
+        protocol: 'usenet',
+        enabled: d.enable,
+        discovery: {
+          ...d,
+          fields: d.fields.map((f) => (f.name === 'apiKey' ? { ...f, value: '********' } : f)),
+        },
+      });
+      if (this.loseResponse) {
+        this.loseResponse = false;
+        res.destroy();
+        return;
+      }
+      return json(
+        { ...d, fields: this.entries().find((e) => e.id === d.id)!.discovery!.fields },
+        id ? 202 : 201,
+      );
     }
     if (op === 'discovery') {
       const definitions = [...this.registry.values()].map((e) => ({
@@ -152,7 +268,13 @@ export class MockProwlarr extends MockService {
     }
     const channel = one(feed, 'channel');
     one(channel, 'title').textContent = 'Prowlarr';
-    for (const page of elements(channel, 'response', newznab)) channel.removeChild(page);
+    feed.setAttribute('version', '1.0');
+    const atom = channel.ownerDocument!.createElementNS('http://www.w3.org/2005/Atom', 'atom:link');
+    atom.setAttribute('rel', 'self');
+    atom.setAttribute('type', 'application/rss+xml');
+    channel.insertBefore(atom, channel.firstChild);
+    if (!source.includeResponse || limits.minage || limits.maxage || limits.minsize || limits.maxsize)
+      for (const page of elements(channel, 'response', newznab)) channel.removeChild(page);
     for (const item of elements(channel, 'item')) {
       const link = elements(item, 'link')[0]?.textContent;
       if (!link) continue;
@@ -162,7 +284,10 @@ export class MockProwlarr extends MockService {
       }
       const ref = token();
       this.downloads.set(`${id}/${ref}`, link);
-      setLink(item, `${this.url}/${id}/download?apikey=${this.key}&link=${ref}`);
+      setLink(
+        item,
+        `${this.url}/${id}/download?apikey=${this.key}&link=${ref}&file=${encodeURIComponent(one(item, 'title').textContent!)}.nzb`,
+      );
     }
     source.editFeed?.(channel);
     res.end(xml(feed));

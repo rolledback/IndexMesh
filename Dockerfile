@@ -17,11 +17,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/ /
-COPY frontend/index.html frontend/app.js frontend/styles.css frontend/icon.svg /frontend/
-COPY --from=web /web/dist/ /frontend/dist/
-COPY --from=web /web/node_modules/@babylonjs/core/license.md /web/node_modules/@babylonjs/core/NOTICE.md /licenses/babylonjs/
+COPY frontend/index.html frontend/styles.css frontend/icon.svg /frontend/
+COPY --from=web /web/dist/admin.js /frontend/dist/admin.js
 USER 10001:10001
 VOLUME ["/config"]
-EXPOSE 8080/tcp 9697/tcp 51820/udp
+EXPOSE 8080/tcp 9697/tcp 9698/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/indexmesh", "-healthcheck"]
-ENTRYPOINT ["/indexmesh", "-config", "/config", "-static", "/frontend", "-listen", ":8080", "-newznab", ":9697"]
+ENTRYPOINT ["/indexmesh", "-config", "/config", "-static", "/frontend", "-listen", ":8080", "-newznab", ":9697", "-peer", ":9698"]

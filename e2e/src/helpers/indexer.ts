@@ -10,7 +10,13 @@ function matches(f: Fixture, q: URLSearchParams) {
   const cats = q.get('cat')?.split(',').map(Number);
   if (cats && !cats.includes(f.Category) && !cats.includes(Math.floor(f.Category / 1000) * 1000))
     return false;
-  const filters = { tvdbid: f.TVDB, season: f.Season, ep: f.Episode, tmdbid: f.TMDB, year: f.Year };
+  const ep = q.get('ep');
+  if (
+    ep !== null &&
+    (ep.includes('/') ? ep !== f.AirDate?.slice(5).replace('-', '/') : Number(ep) !== f.Episode)
+  )
+    return false;
+  const filters = { tvdbid: f.TVDB, season: f.Season, tmdbid: f.TMDB, year: f.Year };
   for (const [name, value] of Object.entries(filters)) {
     if (q.has(name) && Number(q.get(name)) !== value) return false;
   }
@@ -27,6 +33,8 @@ function escapeXml(text: string) {
 
 export class MockIndexer extends MockService {
   readonly releases: Fixture[];
+  caps =
+    '<caps><server version="1.0" url="https://private.invalid"/><limits default="100" max="100"/><searching><search available="yes" supportedParams="q,cat"/><tv-search available="yes" supportedParams="tvdbid,season,ep"/></searching><categories><category id="5000" name="TV"/></categories></caps>';
 
   constructor(...ids: string[]) {
     super();
@@ -65,9 +73,7 @@ export class MockIndexer extends MockService {
       return;
     }
     if (op === 'caps') {
-      res
-        .writeHead(200, { 'Content-Type': 'application/xml' })
-        .end('<caps><searching><search available="yes" supportedParams="q,cat"/></searching></caps>');
+      res.writeHead(200, { 'Content-Type': 'application/xml' }).end(this.caps);
       return;
     }
     if (!['search', 'tvsearch', 'movie'].includes(op)) {
@@ -87,6 +93,9 @@ export class MockIndexer extends MockService {
         <newznab:attr name="category" value="${f.Category}"/><newznab:attr name="files" value="6"/>
         <newznab:attr name="coverurl" value="${link}"/><newznab:attr name="secret" value="${this.key}"/>
         ${f.TVDB ? `<newznab:attr name="tvdbid" value="${f.TVDB}"/>` : ''}
+        ${f.TMDB ? `<newznab:attr name="tmdbid" value="${f.TMDB}"/>` : ''}
+        ${f.Year ? `<newznab:attr name="year" value="${f.Year}"/>` : ''}
+        ${f.Season ? `<newznab:attr name="season" value="${f.Season}"/><newznab:attr name="episode" value="${f.Episode}"/>` : ''}
         ${f.IMDB ? `<newznab:attr name="imdb" value="${f.IMDB}"/>` : ''}
       </item>`;
     });

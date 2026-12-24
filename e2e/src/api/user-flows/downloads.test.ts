@@ -1,109 +1,143 @@
-import { test, vi } from 'vitest';
-import { expectError, expectFile, expectPage, expectPrivate } from '../../helpers/assertions';
-import { raw } from '../../helpers/http';
+import { expect, test } from 'vitest';
 import { indexer } from '../../helpers/indexer';
-import { meshEntry, prowlarr } from '../../helpers/prowlarr';
-import { instance } from '../../helpers/server';
-import { pair, routes } from '../../helpers/topology';
-import { elements, newznab, one } from '../../helpers/xml';
+import { prowlarr } from '../../helpers/prowlarr';
+import { pair } from '../../helpers/server';
+import { raw, InterruptedStream } from '../../helpers/http';
+import { elements, parseXml, one, setLink, newznab } from '../../helpers/xml';
+import { nzb } from '../../helpers/fixtures';
+import { assertPage, assertQuery } from '../../helpers/assertions';
 
-test('one peer searches only the shared indexer and streams the selected NZB without credentials', async () => {
-  const a = await instance();
-  const b = await instance();
-  const own = await indexer('private');
-  const shared = await indexer('aurora', 'harbor');
-  const hidden = await indexer('ember');
-  const pa = await prowlarr(own.entry(1, 'own'), await meshEntry(a, 2));
-  const pb = await prowlarr(shared.entry(7, 'shared'), hidden.entry(8, 'not shared'), await meshEntry(b, 9));
-  await a.connect(pa);
-  await b.connect(pb);
-  await pair(a, b, 7);
-
-  const response = await a.query('t=search&q=Aurora&cat=5000&extended=1');
-  const [hit] = expectPage(response, ['aurora']);
-  const secrets = [
-    await a.key(),
-    await b.key(),
-    pa.key,
-    pb.key,
-    pb.url,
-    shared.key,
-    shared.url,
-    'coverurl',
-    'private-provider-error',
-  ];
-  expectPrivate(response.body, ...secrets);
-  const file = await raw(hit.link);
-  expectFile(file, 'aurora');
-  expectPrivate(JSON.stringify(file.headers), ...secrets);
-  pa.expectIDs('search');
-  pb.expectIDs('search', 7);
-  pb.expectIDs('download', 7);
-  own.expectCalls('search', 0);
-  hidden.expectCalls('search', 0);
-  shared.expectCalls('search', 1);
-  shared.expectCalls('get', 1);
-  expectPrivate(a.logs() + b.logs(), ...secrets);
-});
-
-test('alternate publication timezone, enclosure-only links and attribute-only sizes retain exact metadata', async () => {
-  const a = await instance();
-  const owner = await instance();
-  const idx = await indexer('harbor', 'aurora');
-  const src = idx.entry(7, 'shared');
-  src.editFeed = (channel) => {
-    const [movie, tv] = elements(channel, 'item');
-    movie.removeChild(one(movie, 'size'));
-    movie.removeChild(one(movie, 'link'));
-    one(movie, 'pubDate').textContent = 'Tue, 10 Mar 2026 16:00:00 -08:00';
-    const size = tv.ownerDocument!.createElementNS(newznab, 'newznab:attr');
-    size.setAttribute('name', 'size');
-    size.setAttribute('value', one(tv, 'size').textContent!);
-    tv.appendChild(size);
-    tv.removeChild(one(tv, 'size'));
-    tv.removeChild(one(tv, 'category'));
-    one(tv, 'enclosure').removeAttribute('length');
+test('Extended keeps duplicates and offsets; errors and incomplete streams are not successful empty responses', async () => {
+  const i = await indexer('aurora', 'aurora', 'harbor'),
+    j = await indexer('smaller'),
+    left = await prowlarr(),
+    entry = i.entry(1, 'First'),
+    right = await prowlarr(entry, j.entry(2, 'Second'));
+  const { a, b, x, feeds } = await pair(left, right);
+  x.peers[0].selected = feeds.map((f) => f.id);
+  await a.save(x);
+  const url = left.local(),
+    other = left.local(1);
+  expect(new URL(url).pathname).not.toBe(new URL(other).pathname);
+  const caps = (await raw(url + 't=caps')).body.toString();
+  expect(caps).toContain('tvdbid,season,ep');
+  expect(caps).not.toContain('private.invalid');
+  const original = i.caps;
+  i.caps = original.replace('default="100" max="100"', 'default="10" max="25"');
+  expect((await raw(url + 't=caps')).body.toString()).toContain('default="10" max="25"');
+  i.caps = original.replace('default="100" max="100"', 'max="500"');
+  expect((await raw(url + 't=caps')).body.toString()).toContain('default="100" max="100"');
+  i.caps = original.replace('q,cat', 'http://private.invalid');
+  expect((await raw(url + 't=caps')).status).toBe(502);
+  i.caps = original;
+  const query = () => raw(url + 't=search&q=private-query');
+  expect(elements(parseXml((await query()).body), 'item')).toHaveLength(0);
+  const duplicatePage = await raw(url + 't=search&limit=2');
+  assertPage(duplicatePage, 0, 'aurora', 'aurora');
+  assertQuery(right, 1, { t: 'search', limit: '2' });
+  const first = parseXml(duplicatePage.body);
+  expect(elements(first, 'response', newznab)[0].getAttribute('total')).toBe('3');
+  const second = await raw(url + 't=search&offset=2&limit=2');
+  const [movie] = assertPage(second, 2, 'harbor');
+  assertQuery(right, 1, { t: 'search', offset: '2', limit: '2' });
+  expect((await raw(movie.link)).body).toEqual(nzb('harbor'));
+  const link = elements(first, 'link')[0].textContent!;
+  expect((await raw(other + 't=get&id=' + new URL(link).searchParams.get('id'))).status).toBe(403);
+  j.expectCalls('get', 0);
+  for (const problem of [
+    'error',
+    'malformed',
+    'invalid',
+    'http',
+    'redirect',
+    'truncated',
+    'login page',
+  ] as const) {
+    right.fail('search', problem);
+    const result = await query();
+    expect(result.status).toBe(502);
+    expect(result.body.toString()).not.toContain('private-provider-error');
+  }
+  right.fail('search');
+  for (const problem of ['error', 'http', 'malformed'] as const) {
+    right.fail('caps', problem);
+    expect((await raw(url + 't=caps')).status).toBe(502);
+  }
+  right.fail('caps');
+  for (const bad of [
+    right.url + '/2/download',
+    right.url + '/1/not-download',
+    i.url + '/api',
+    'https://peer.invalid/api',
+  ]) {
+    entry.editFeed = (c) => setLink(one(c, 'item'), bad);
+    expect((await raw(url + 't=search&q=Harbor')).status).toBe(502);
+  }
+  entry.editFeed = (c) => one(one(c, 'item'), 'enclosure').setAttribute('url', 'https://invalid.invalid/');
+  expect((await raw(url + 't=search&q=Harbor')).status).toBe(502);
+  delete entry.editFeed;
+  entry.includeResponse = true;
+  entry.editFeed = (c) => one(c, 'response', newznab).setAttribute('total', '3000000000');
+  expect(
+    elements(parseXml((await raw(url + 't=search')).body), 'response', newznab)[0].getAttribute('total'),
+  ).toBe('3000000000');
+  for (const change of ['date', 'extra', 'negative', 'offset', 'missing', 'duplicate']) {
+    entry.editFeed = (c) => {
+      const item = one(c, 'item'),
+        meta = one(c, 'response', newznab);
+      if (change === 'date') one(item, 'pubDate').textContent = 'bad';
+      if (change === 'extra') item.appendChild(one(item, 'link').cloneNode(true));
+      if (change === 'negative') meta.setAttribute('total', '-1');
+      if (change === 'offset') meta.setAttribute('offset', '2');
+      if (change === 'missing') meta.removeAttribute('offset');
+      if (change === 'duplicate') c.appendChild(meta.cloneNode(true));
+    };
+    expect((await raw(url + 't=search&q=Harbor')).status).toBe(502);
+  }
+  entry.editFeed = (c) => {
+    const item = one(c, 'item');
+    item.removeChild(one(item, 'size'));
+    c.removeChild(one(c, 'response', newznab));
   };
-  const p = await prowlarr(src);
-  await owner.connect(p);
-  await pair(a, owner, 7);
-  const [movie, tv] = expectPage(await a.query('t=search'), ['harbor', 'aurora']);
-  expectFile(await raw(movie.link), 'harbor');
-  expectFile(await raw(tv.link), 'aurora');
-  p.expectIDs('download', 7, 7);
-  idx.expectCalls('get', 2);
+  expect((await raw(url + 't=search&q=Harbor&limit=1')).body.toString()).toContain('4294967296');
+  delete entry.editFeed;
+  for (const problem of ['http', 'missing location', 'error', 'login page'] as const) {
+    right.fail('download', problem);
+    expect((await raw(link)).status).toBe(502);
+  }
+  right.fail('download');
+  for (const problem of ['http', 'error', 'missing location', 'login page'] as const) {
+    i.fail('get', problem);
+    expect((await raw(link)).status).toBe(502);
+  }
+  i.fail('get', 'truncated');
+  await expect(raw(link)).rejects.toBeInstanceOf(InterruptedStream);
+  i.fail('get');
+  const good = await raw(link);
+  expect(good.body).toEqual(nzb('aurora'));
+  expect(good.headers['x-private']).toBeUndefined();
+  expect(good.headers['content-disposition']).toBeUndefined();
+  for (const secret of [right.key, i.key, left.entries()[0].key, link, 'private-query'])
+    expect(a.logs + b.logs).not.toContain(secret);
 });
 
-test.each(routes)(
-  'expiry at the owner invalidates old links and permits a fresh download: $name',
-  async (route) => {
-    const a = await instance();
-    const owner = await instance('-download-ttl=3s');
-    const idx = await indexer('harbor');
-    await owner.connect(await prowlarr(idx.entry(7, 'shared')));
-    await route.pair(a, owner, 7);
-    const search = async () => expectPage(await a.query('t=search&q=Harbor'), ['harbor'])[0];
-    const hit = await search();
-    expectFile(await raw(hit.link), 'harbor');
-    idx.expectCalls('get', 1);
-    await vi.waitUntil(
-      async () => {
-        const reply = await raw(hit.link);
-        if (reply.status === 200) {
-          expectFile(reply, 'harbor');
-          return false;
-        }
-        expectError(reply, 404, 300);
-        return true;
-      },
-      { timeout: 9000, interval: 1000 },
-    );
-    const before = idx.calls('get').length;
-    expectError(await raw(hit.link), 404, 300);
-    idx.expectCalls('get', before);
-    const fresh = await search();
-    expectFile(await raw(fresh.link), 'harbor');
-    expectError(await raw(hit.link), 404, 300);
-    idx.expectCalls('get', before + 1);
-  },
-);
+test('Basic full duplicate page advances the raw offset and does not refetch on continuation', async () => {
+  const i = await indexer(...Array<string>(100).fill('aurora'), 'ember'),
+    left = await prowlarr(i.entry(1, 'One')),
+    right = await prowlarr();
+  const { b, y } = await pair(left, right);
+  y.peers[0].selected = ['basic'];
+  await b.save(y);
+  const page = (n: number) => raw(right.local() + `t=search&q=ember&limit=1&offset=${n}`);
+  const first = await raw(right.local() + 't=search&limit=1');
+  const link = elements(parseXml(first.body), 'link')[0].textContent!;
+  expect((await raw(link)).body).toEqual(nzb('aurora'));
+  expect((await raw(right.local() + 't=search&limit=1&offset=1')).body.toString()).toContain('Ember');
+  expect(i.calls('search').at(-1)!.params.get('offset')).toBe('100');
+  i.fail('search', 'error');
+  expect((await page(0)).status).toBe(502);
+  i.fail('search');
+  expect((await page(0)).body.toString()).toContain('Ember');
+  for (let n = 0; n < 33; n++) expect((await raw(right.local() + 't=search&q=none' + n)).status).toBe(200);
+  expect((await raw(right.local() + 't=search&limit=1&offset=1')).status).toBe(502);
+});

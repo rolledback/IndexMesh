@@ -7,8 +7,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "test:browser": "vitest run --mode browser src/browser",
-    "test:gameplay": "vitest run --mode gameplay src/gameplay",
+    "test:browser": "vitest run --mode browser",
+    "review": "vitest run --mode review src/review --reporter verbose",
     "typecheck": "tsc --noEmit",
     "format:check": "prettier --check src vitest.config.ts tsconfig.json package.json .prettierrc.json README.md"
   },

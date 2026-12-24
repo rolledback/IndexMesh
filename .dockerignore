@@ -5,7 +5,6 @@
 !backend/internal/**/*.go
 !frontend/index.html
 !frontend/icon.svg
-!frontend/app.js
 !frontend/styles.css
 !frontend/package*.json
 !frontend/tsconfig.json

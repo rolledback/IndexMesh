@@ -1,186 +1,253 @@
-import { createSocket } from 'node:dgram';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
+  existsSync,
   readFileSync,
-  renameSync,
-  rmdirSync,
-  unlinkSync,
   writeFileSync,
+  statSync,
+  renameSync,
+  mkdirSync,
+  symlinkSync,
+  chmodSync,
 } from 'node:fs';
-import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
-import { expect, test } from 'vitest';
-import { expectPage, expectStatus } from '../../helpers/assertions';
-import { indexer } from '../../helpers/indexer';
-import { prowlarr } from '../../helpers/prowlarr';
-import { installation, instance } from '../../helpers/server';
-import { pair } from '../../helpers/topology';
+import { join } from 'node:path';
+import { test, expect, inject } from 'vitest';
+import { Instance, password, payload } from '../../helpers/server';
+import { raw } from '../../helpers/http';
 
-test('a fresh installation refuses an occupied WireGuard port and binds it unchanged once freed', async () => {
-  const s = await installation();
-  const flags = ['-wireguard-port', String(s.udp)];
-  {
-    await using occupied = createSocket('udp4');
-    occupied.bind(s.udp, '0.0.0.0');
-    await once(occupied, 'listening');
-    await s.rejectStartup(flags, 'address already in use');
-    expect(readdirSync(s.dir)).toEqual([]);
-  }
-
-  await s.start(...flags);
-  expect((await s.settings()).wireguardPort).toBe(s.udp);
-  await using probe = createSocket('udp4');
-  probe.bind(s.udp, '0.0.0.0');
-  await expect(once(probe, 'listening')).rejects.toMatchObject({ code: 'EADDRINUSE' });
+function launch(dir: string, args: string[] = [], host = '') {
+  return spawnSync(
+    join(inject('runDir'), 'indexmesh'),
+    [
+      '-config',
+      dir,
+      '-static',
+      '../frontend',
+      '-listen',
+      '127.0.0.1:0',
+      '-peer',
+      '127.0.0.1:0',
+      '-newznab',
+      '127.0.0.1:0',
+      ...args,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 3000,
+      env: { ...process.env, GOCOVERDIR: inject('counters'), INDEXMESH_ADMIN_HOST: host },
+    },
+  );
+}
+test('setup contention, authenticated writes, session replacement, logout and host protections', async () => {
+  const a = await new Instance().start();
+  expect((await a.call('settings')).status).toBe(401);
+  expect(JSON.parse((await a.call('session')).body.toString())).toEqual({
+    setup: true,
+    authenticated: false,
+    theme: 'dark',
+  });
+  expect((await a.call('setup', { password, confirm: 'wrong' })).status).toBe(400);
+  const results = await Promise.all([1, 2, 3].map(() => a.call('setup', { password, confirm: password })));
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  const cookie = results.find((r) => r.status === 200)!.headers['set-cookie']![0];
+  expect(cookie).toContain('HttpOnly');
+  expect(cookie).toContain('SameSite=Strict');
+  const first = cookie.split(';')[0];
+  await a.auth(false);
+  const s = await a.settings();
+  for (const path of ['desktop', 'key/reveal', 'key/rotate'])
+    expect((await a.call(path, {})).status).toBe(404);
+  for (const url of [a.listener, a.local])
+    for (const path of ['/', '/admin/settings', '/api', '/indexmesh/api', '/health'])
+      expect((await raw(url + path)).status).toBe(404);
+  expect(
+    (await raw(a.admin + '/admin/settings', { headers: { Host: 'other.invalid', Cookie: a.cookie } })).status,
+  ).toBe(403);
+  expect(
+    (
+      await raw(a.admin + '/admin/settings', {
+        method: 'POST',
+        headers: { Origin: 'https://other.invalid', 'Content-Type': 'application/json', Cookie: a.cookie },
+      })
+    ).status,
+  ).toBe(403);
+  expect((await raw(a.admin + '/admin/settings', { method: 'POST' })).status).toBe(415);
+  expect((await a.call('password', { password, confirm: password, current: 'wrong' })).status).toBe(401);
+  expect((await a.call('password', { password: 'new', confirm: 'new', current: password })).status).toBe(200);
+  expect((await a.call('settings', undefined, first)).status).toBe(401);
+  expect((await a.call('settings')).status).toBe(401);
+  expect((await a.call('login', { password })).status).toBe(401);
+  const login = await a.call('login', { password: 'new' });
+  a.cookie = login.headers['set-cookie']![0].split(';')[0];
+  expect((await a.call('settings', payload(s))).status).toBe(409);
+  expect((await a.call('logout', {})).status).toBe(200);
+  expect((await a.call('settings')).status).toBe(401);
+  expect(launch(a.dir, ['-healthcheck', '-listen', new URL(a.admin).host]).status).toBe(0);
+  expect(launch(a.dir, ['-healthcheck', '-listen', new URL(a.local).host]).status).toBe(1);
+  await a.stop();
+  expect(launch(a.dir, ['-healthcheck', '-listen', new URL(a.admin).host]).status).toBe(1);
 });
 
-test.each(['WireGuard', 'administration', 'Newznab'] as const)(
-  'occupied %s port does not persist failed startup overrides',
-  async (kind) => {
-    await using occupied = createSocket('udp4');
-    occupied.bind(0, '0.0.0.0');
-    await once(occupied, 'listening');
-    const udp = String(occupied.address().port);
-    await using listener = createServer().listen(0, '127.0.0.1');
-    await once(listener, 'listening');
-    const addr = listener.address();
-    if (!addr || typeof addr === 'string') throw new Error('Missing TCP address');
-    const tcp = `127.0.0.1:${addr.port}`;
-    const overrides = {
-      WireGuard: ['-wireguard-port', udp],
-      administration: ['-listen', tcp, '-tunnel', '172.20.1.8'],
-      Newznab: ['-newznab', tcp, '-app-port', '12345'],
-    };
-    const s = await instance();
-    const before = await s.settings();
-    const key = await s.key();
-    await s.stop();
-    const files = ['settings.json', 'secrets.json'].map((name) => join(s.dir, name));
-    const backup = files.map((file) => readFileSync(file));
-    await s.rejectStartup(
-      overrides[kind],
-      kind === 'WireGuard' ? `UDP port ${udp}` : 'address already in use',
-      key,
-    );
-    files.forEach((file, i) =>
-      expect(readFileSync(file).equals(backup[i]), 'failed startup modified configuration').toBe(true),
-    );
-    // No pairing flags this time; both conflicting sockets are still open.
-    await s.start();
-    const after = await s.settings();
-    for (const field of ['publicKey', 'wireguardPort', 'tunnelAddress', 'appPort'] as const) {
-      expect(after[field], field).toBe(before[field]);
-    }
-    expect((await s.key()) === key).toBe(true);
-  },
-);
-
-test('failed saves keep both the active and the persisted installation unchanged', async () => {
-  const s = await instance();
-  const key = await s.key();
-  const initial = await s.settings();
-  for (const file of ['secrets.json', 'settings.json']) {
-    const path = join(s.dir, file);
-    renameSync(path, path + '.old');
-    mkdirSync(path, { mode: 0o700 });
-    const reply =
-      file === 'secrets.json' ? await s.adminCall('POST', 'key/rotate') : await s.updatePeers(true);
-    expectStatus(reply, 500, 'cannot save');
-    expectStatus(await s.setProwlarr('http://localhost:9696', 'unsaved'), 500, 'cannot save');
-    rmdirSync(path);
-    renameSync(path + '.old', path);
-    expect(await s.settings()).toEqual(initial);
-    expect((await s.key()) === key).toBe(true);
-  }
-  renameSync(s.dir, s.dir + '.offline');
-  expectStatus(await s.adminCall('POST', 'key/rotate'), 500, 'cannot save');
-  expect((await s.key()) === key).toBe(true);
-  renameSync(s.dir + '.offline', s.dir);
-  await s.restart();
-  expect((await s.settings()).hasProwlarrKey).toBe(false);
-  expect((await s.key()) === key).toBe(true);
+test('failed setup write is not a login and is recoverable without a new identity', async () => {
+  const node = await new Instance().start();
+  const file = join(node.dir, 'settings.json'),
+    original = readFileSync(file, 'utf8');
+  renameSync(file, file + '.previous');
+  mkdirSync(file);
+  const rejected = await node.call('setup', { password, confirm: password });
+  expect(rejected.status).toBe(500);
+  expect(rejected.headers['set-cookie']).toBeUndefined();
+  expect(JSON.parse((await node.call('session')).body.toString())).toEqual({
+    authenticated: false,
+    setup: true,
+    theme: 'dark',
+  });
+  renameSync(file, file + '.blocked');
+  renameSync(file + '.previous', file);
+  await node.auth();
+  expect(JSON.parse(readFileSync(file, 'utf8')).seed).toBe(JSON.parse(original).seed);
 });
 
-test('invalid startup options and unusable directories fail before serving and recover on repair', async () => {
-  const s = await instance();
-  const key = await s.key();
-  await s.stop();
-  for (const [flag, value, reason] of [
-    ['-timeout', '0', 'must be positive'],
-    ['-download-ttl', '-1s', 'must be positive'],
-    ['-config', join(s.dir, 'settings.json'), 'not a directory'],
-    ['-static', join(s.dir, 'missing'), 'static directory'],
-    ['-static', dirname(s.dir), 'outside the static directory'],
-  ])
-    await s.rejectStartup([flag, value], reason, key);
-  if (process.geteuid?.() !== 0) {
-    chmodSync(s.dir, 0o300);
-    try {
-      await s.rejectStartup([], 'permission denied', key);
-    } finally {
-      chmodSync(s.dir, 0o700);
-    }
-  }
-  const marker = join(s.dir, '.initialized');
-  unlinkSync(marker);
-  mkdirSync(marker, { mode: 0o700 });
-  await s.rejectStartup([], '.initialized', key);
-  rmdirSync(marker);
-  await s.start();
-  expect((await s.key()) === key).toBe(true);
+test('theme is shared at sign-in, persists independently and defaults to dark on older installations', async () => {
+  const a = await new Instance().start();
+  await a.auth();
+  const initial = await a.settings();
+  expect(initial).not.toHaveProperty('name');
+  const light = { theme: 'light', revision: initial.revision };
+  expect((await a.call('theme', light, '')).status).toBe(401);
+  expect((await a.call('theme', { ...light, theme: 'standard' })).status).toBe(400);
+  expect((await a.call('theme', { ...light, endpoint: 'wss://draft.example/peers' })).status).toBe(400);
+  expect((await a.call('theme', { theme: 'light' })).status).toBe(409);
+  expect(await a.settings()).toEqual(initial);
+  const saved = await a.settings('theme', light);
+  expect(saved.theme).toBe('light');
+  expect((await a.call('theme', { ...light, theme: 'dark' })).status).toBe(409);
+  expect((await a.call('settings', { ...payload(initial), priority: 19 })).status).toBe(409);
+  expect(await a.settings()).toEqual(saved);
+  await a.save({ ...saved, priority: 32 });
+  await a.stop();
+  await a.start();
+  expect(JSON.parse((await a.call('session')).body.toString())).toEqual({
+    authenticated: false,
+    setup: false,
+    theme: 'light',
+  });
+  await a.auth(false);
+  expect(await a.settings()).toMatchObject({ theme: 'light', priority: 32, publicKey: initial.publicKey });
+  await a.stop();
+  const file = join(a.dir, 'settings.json');
+  const prior = JSON.parse(readFileSync(file, 'utf8'));
+  expect(prior).not.toHaveProperty('name');
+  expect(prior.theme).toBe('light');
+  delete prior.theme;
+  writeFileSync(file, JSON.stringify(prior));
+  await a.start();
+  await a.auth(false);
+  expect(await a.settings()).toMatchObject({ theme: 'dark', priority: 32, publicKey: initial.publicKey });
 });
 
-test('missing or malformed installation files never reset the saved key', async () => {
-  const s = await instance();
-  const key = await s.key();
-  await s.stop();
-  const files = ['settings.json', 'secrets.json'];
-  const backup = files.map((file) => readFileSync(join(s.dir, file)));
-  const restore = (file: string, i: number) => writeFileSync(join(s.dir, file), backup[i], { mode: 0o600 });
-  for (const [i, file] of files.entries()) {
-    const path = join(s.dir, file);
-    unlinkSync(path);
-    await s.rejectStartup([], `missing or unreadable ${file}`, key, 'bad-secret');
-    writeFileSync(path, '{"bad-secret":', { mode: 0o600 });
-    await s.rejectStartup([], `malformed ${file}`, key, 'bad-secret');
-    restore(file, i);
+test('only recognized legacy state resets after binding; unrelated files survive, v2 fails closed', async () => {
+  const a = new Instance(),
+    file = join(a.dir, 'settings.json'),
+    secret = join(a.dir, 'secrets.json'),
+    marker = join(a.dir, '.initialized'),
+    extra = join(a.dir, 'notes');
+  const old = JSON.stringify({
+    wireguardPort: 51820,
+    tunnelAddress: '10.1.2.3',
+    appPort: 9698,
+    reachable: false,
+    prowlarrUrl: '',
+    sourcePins: {},
+    peers: [],
+    settingsOpened: true,
+  });
+  writeFileSync(file, old);
+  writeFileSync(extra, 'unchanged');
+  writeFileSync(marker, '');
+  expect(launch(a.dir).status).toBe(1);
+  writeFileSync(secret, '{}');
+  expect(launch(a.dir).status).toBe(1);
+  expect(readFileSync(file, 'utf8')).toBe(old);
+  writeFileSync(
+    secret,
+    JSON.stringify({
+      privateKey: Buffer.alloc(32, 4).toString('base64'),
+      indexMeshKey: 'old'.repeat(12),
+      prowlarrKey: '',
+      prowlarrFor: '',
+    }),
+  );
+  const blocker = await new Instance().start();
+  for (const flags of [
+    ['-listen', new URL(blocker.admin).host],
+    ['-peer', new URL(blocker.listener).host],
+    ['-newznab', new URL(blocker.local).host],
+    ['-timeout', '0'],
+    ['-static', a.dir],
+    ['-static', join(a.dir, 'missing')],
+    ['-ca', extra],
+    ['-ca', join(a.dir, 'missing')],
+  ]) {
+    expect(launch(a.dir, flags).status).toBe(1);
+    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(existsSync(secret)).toBe(true);
   }
-  for (const file of files) unlinkSync(join(s.dir, file));
-  await s.rejectStartup([], 'missing or unreadable settings.json', key, 'bad-secret');
-  files.forEach(restore);
-  await s.rejectStartup(['-app-port', '65536'], 'valid listening ports', key, 'bad-secret');
-  await s.start();
-  expect((await s.key()) === key).toBe(true);
-});
-
-test('inconsistent backups are rejected without rewriting the affected file or losing restored grants', async () => {
-  const a = await instance();
-  const b = await instance();
-  const p = await prowlarr((await indexer('aurora')).entry(7, 'shared'));
-  await b.connect(p);
-  await pair(a, b, 7);
-  const key = await b.key();
-  await b.stop();
-  const badHost = { ...a.peer('A', 7), host: '127.0.0.1:51820' };
-  const edits: [string, string, unknown, string][] = [
-    ['settings.json', 'peers', null, 'incomplete settings'],
-    ['settings.json', 'sourcePins', {}, 'available indexers'],
-    ['settings.json', 'peers', [badHost], 'cannot resolve'],
-    ['secrets.json', 'privateKey', 'dG9vLXNob3J0', 'invalid WireGuard private key'],
-    ['secrets.json', 'prowlarrFor', 'http://other.invalid', 'configured together'],
-  ];
-  for (const [file, field, value, reason] of edits) {
-    const path = join(b.dir, file);
-    const original = readFileSync(path, 'utf8');
-    const broken = JSON.stringify({ ...JSON.parse(original), [field]: value });
-    writeFileSync(path, broken);
-    await b.rejectStartup([], reason, key, p.key);
-    expect(readFileSync(path, 'utf8') === broken, `overwrote invalid ${file}`).toBe(true);
-    writeFileSync(path, original);
+  expect(launch(a.dir, [], 'bad/host').status).toBe(1);
+  await a.start();
+  await a.auth();
+  const s = await a.settings();
+  expect(s.peers).toEqual([]);
+  expect(s.priority).toBe(25);
+  expect(readFileSync(extra, 'utf8')).toBe('unchanged');
+  expect(existsSync(secret)).toBe(false);
+  const data = readFileSync(file, 'utf8');
+  expect(data).not.toContain(password);
+  expect(data).not.toContain('old'.repeat(12));
+  expect(statSync(a.dir).mode & 0o777).toBe(0o700);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  for (const key of ['seed', 'passwordHash', 'indexMeshKey', 'prowlarrKey'])
+    expect(s).not.toHaveProperty(key);
+  await a.stop();
+  chmodSync(file, 0o644);
+  await a.start();
+  expect((await a.call('setup', { password, confirm: password })).status).toBe(409);
+  await a.auth(false);
+  expect((await a.settings()).publicKey).toBe(s.publicKey);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  const state = await a.settings();
+  renameSync(file, file + '.original');
+  mkdirSync(file);
+  expect((await a.call('settings', { ...payload(state), priority: 42 })).status).toBe(500);
+  expect((await a.call('theme', { revision: state.revision, theme: 'light' })).status).toBe(500);
+  expect(await a.settings()).toEqual(state);
+  expect(JSON.parse((await a.call('session', undefined, '')).body.toString()).theme).toBe('dark');
+  await a.stop();
+  renameSync(file, file + '.dir');
+  symlinkSync(file + '.original', file);
+  expect(launch(a.dir).status).toBe(1);
+  renameSync(file, file + '.link');
+  expect(launch(a.dir).status).toBe(1);
+  for (const invalid of [
+    '{',
+    '{}',
+    data + '{}',
+    ...['seed', 'passwordHash', 'setup', 'peers', 'catalog', 'version', 'indexMeshKey', 'bindings'].map(
+      (k) => {
+        const x = JSON.parse(data);
+        delete x[k];
+        return JSON.stringify(x);
+      },
+    ),
+    JSON.stringify({ ...JSON.parse(data), passwordHash: 'corrupt' }),
+    JSON.stringify({ ...JSON.parse(data), theme: 'standard' }),
+    JSON.stringify({ ...JSON.parse(data), seed: 'AQID' }),
+    JSON.stringify({ ...JSON.parse(data), bindings: [{ Peer: s.publicKey, Route: 'broken' }] }),
+  ]) {
+    writeFileSync(file, invalid);
+    expect(launch(a.dir).status).toBe(1);
+    expect(readFileSync(file, 'utf8')).toBe(invalid);
   }
-  await b.start();
-  expectPage(await a.query('t=search'), ['aurora']);
+  writeFileSync(file, data);
+  renameSync(marker, marker + '.moved');
+  expect(launch(a.dir).status).toBe(1);
 });
