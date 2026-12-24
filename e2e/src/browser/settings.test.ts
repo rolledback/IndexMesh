@@ -64,16 +64,16 @@ test('theme follows the instance across browsers without saving the endpoint dra
   await openSettings(page);
   const tabs = await page.locator('nav button').evaluateAll((buttons) =>
     buttons.map((button) => {
-      const art = button.querySelector('use')!;
+      const art = button.querySelector('img') ?? button.querySelector('use')!;
       return [
         button.getAttribute('aria-label') ?? button.textContent!.trim(),
-        art.getAttribute('href'),
-        art.getBBox().width > 0,
+        art instanceof HTMLImageElement ? art.src : art.getAttribute('href'),
+        art instanceof HTMLImageElement ? art.naturalWidth > 0 : art.getBBox().width > 0,
       ];
     }),
   );
   expect(tabs).toEqual([
-    ['Peers', '#network', true],
+    ['Peers', await page.locator('link[rel=icon]').evaluate((el: HTMLLinkElement) => el.href), true],
     ['Prowlarr', '#tiger', true],
     ['Settings', '#gear', true],
     ['Lock', '#padlock', true],

@@ -20,17 +20,6 @@
           <path fill="#e2fff0" d="M6 10h2v1H6zM10 6h2v2h-2zM15 7h2v2h-2z" />
           <path fill="#54ff99" d="M16 14h2v1h-2z" />
         </symbol>
-        <symbol id="network" viewBox="0 0 24 24">
-          <path fill="light-dark(#00765b, #91ffd1)" d="M11 7h2v5h7v5h-2v-3H6v3H4v-5h7z" />
-          <path fill="light-dark(#627696, #b9c7ed)" d="M6 0h12v9H6zM0 14h10v8H0zM14 14h10v8H14z" />
-          <path
-            fill="light-dark(#91a4c0, #f1f5ff)"
-            d="M6 0h12v1H7v8H6zM0 14h10v1H1v7H0zM14 14h10v1h-9v7h-1z"
-          />
-          <path fill="#101e42" d="M8 2h8v5H8zM2 16h6v4H2zM16 16h6v4h-6z" />
-          <path fill="#44c9d8" d="M8 2h7v4H8zM2 16h5v3H2zM16 16h5v3h-5z" />
-          <path fill="#97a9c5" d="M9 9h6v1H9zM2 22h6v1H2zM16 22h6v1h-6z" />
-        </symbol>
         <symbol id="disk" viewBox="0 0 24 24">
           <path fill="#101523" d="M3 3h18v17H3z" />
           <path fill="#7a8da6" d="M4 4h16v15H4z" />
@@ -112,9 +101,7 @@
     </svg>
     <main hidden id="panel" aria-label="IndexMesh">
       <nav class="tools" aria-label="Settings">
-        <button data-view="peers" aria-pressed="true">
-          <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#network" /></svg>Peers
-        </button>
+        <button data-view="peers" aria-pressed="true"><img class="ico" src="/icon.svg" alt="" />Peers</button>
         <button data-view="prowlarr" aria-pressed="false">
           <svg class="ico" shape-rendering="crispEdges" aria-hidden="true"><use href="#tiger" /></svg>Prowlarr
         </button>

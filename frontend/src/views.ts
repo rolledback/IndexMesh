@@ -24,7 +24,7 @@ export function peers(p?: Peer) {
     .join('');
   const peerList = peerButtons + '<div class="empty no-results" hidden>No matches</div>';
   const search = `<input class="filter" id="peerFilter" type="search" aria-label="Find peer" placeholder="Find peer (${model.peers.length})" value="${esc(peerQuery)}">`;
-  const sidebar = `<aside>${p ? `${search}<div class="well" id="peers">${peerList}</div><button class="picker" id="pickPeer">${icon('network')}<strong>${esc(p.name)}</strong><small>${model.peers.length} peers</small> ▾</button>` : ''}<button id="add" class="add" aria-label="Add peer"><span class="plus">+</span><span>Add peer…</span></button></aside>`;
+  const sidebar = `<aside>${p ? `${search}<div class="well" id="peers">${peerList}</div><button class="picker" id="pickPeer"><img class="ico" src="/icon.svg" alt=""><strong>${esc(p.name)}</strong><small>${model.peers.length} peers</small> ▾</button>` : ''}<button id="add" class="add" aria-label="Add peer"><span class="plus">+</span><span>Add peer…</span></button></aside>`;
   let content =
     '<div class="form"><h2>No peers yet</h2><div><button id="copyOwn">Copy my pairing details</button></div></div>';
   if (p) {

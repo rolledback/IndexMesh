@@ -1,4 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="#00675c" stroke-width="3">
-  <path d="M8 13 29 7 32 29 11 34ZM8 13 32 29M29 7 11 34"/>
-  <g fill="#00675c"><circle cx="8" cy="13" r="4"/><circle cx="29" cy="7" r="4"/><circle cx="32" cy="29" r="4"/><circle cx="11" cy="34" r="4"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges">
+  <style>
+    @media (prefers-color-scheme: light) {
+      .cable { fill: #00765b; }
+      .case { fill: #627696; }
+      .rim { fill: #91a4c0; }
+    }
+  </style>
+  <path class="cable" fill="#91ffd1" d="M11 7h2v5h7v5h-2v-3H6v3H4v-5h7z"/>
+  <path class="case" fill="#b9c7ed" d="M6 0h12v9H6zM0 14h10v8H0zM14 14h10v8H14z"/>
+  <path class="rim" fill="#f1f5ff" d="M6 0h12v1H7v8H6zM0 14h10v1H1v7H0zM14 14h10v1h-9v7h-1z"/>
+  <path fill="#101e42" d="M8 2h8v5H8zM2 16h6v4H2zM16 16h6v4h-6z"/>
+  <path fill="#44c9d8" d="M8 2h7v4H8zM2 16h5v3H2zM16 16h5v3h-5z"/>
+  <path fill="#97a9c5" d="M9 9h6v1H9zM2 22h6v1H2zM16 22h6v1h-6z"/>
 </svg>
